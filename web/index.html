@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Gestión de despacho: expedientes, agenda procesal, escritos y avisos.">
+  <meta name="theme-color" content="#1E2530">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Bufete">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+  <title>Bufete</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #F6F4EF; }
+    #carga {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 18px; font: 14px/1.4 Georgia, serif; color: #6B6F78;
+      transition: opacity .25s ease;
+    }
+    #carga .sello {
+      width: 44px; height: 44px; border: 1.5px solid #7B2D35; border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 26px; color: #7B2D35; animation: latido 1.4s ease-in-out infinite;
+    }
+    @keyframes latido { 50% { opacity: .35; } }
+    @media (prefers-color-scheme: dark) { html, body { background: #14181E; } }
+  </style>
+</head>
+<body>
+  <div id="carga"><div class="sello">§</div>Cargando…</div>
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      var c = document.getElementById('carga');
+      c.style.opacity = '0';
+      setTimeout(function () { c.remove(); }, 300);
+    });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
