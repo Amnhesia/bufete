@@ -1,0 +1,118 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'core/tema.dart';
+import 'data/providers.dart';
+import 'features/ajustes/ajustes_page.dart';
+import 'features/auth/login_page.dart';
+import 'features/calendario/calendario_page.dart';
+import 'features/clientes/cliente_page.dart';
+import 'features/clientes/clientes_page.dart';
+import 'features/escritos/escritos_page.dart';
+import 'features/escritos/nuevo_escrito_page.dart';
+import 'features/escritos/plantilla_page.dart';
+import 'features/expedientes/expediente_page.dart';
+import 'features/expedientes/expedientes_page.dart';
+import 'features/horas/horas_page.dart';
+import 'features/inicio/inicio_page.dart';
+import 'features/shell/shell.dart';
+import 'features/usuarios/usuarios_page.dart';
+
+final modoOscuroProvider = NotifierProvider<ModoOscuro, ThemeMode>(ModoOscuro.new);
+
+class ModoOscuro extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() => ThemeMode.light;
+
+  void alternar() => state = state == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+}
+
+final routerProvider = Provider<GoRouter>((ref) {
+  final repo = ref.watch(repoProvider);
+
+  NoTransitionPage<void> sin(Widget child) => NoTransitionPage(child: child);
+
+  return GoRouter(
+    refreshListenable: repo.sesion,
+    redirect: (context, state) {
+      final usuario = repo.sesion.value;
+      final enLogin = state.matchedLocation == '/entrar';
+      if (usuario == null) return enLogin ? null : '/entrar';
+      if (enLogin) return '/';
+      if (state.matchedLocation.startsWith('/usuarios') && !usuario.esAdmin) return '/';
+      return null;
+    },
+    routes: [
+      GoRoute(path: '/entrar', builder: (_, _) => const LoginPage()),
+      ShellRoute(
+        builder: (_, state, child) => Shell(ubicacion: state.matchedLocation, child: child),
+        routes: [
+          GoRoute(path: '/', pageBuilder: (_, _) => sin(const InicioPage())),
+          GoRoute(
+            path: '/expedientes',
+            pageBuilder: (_, _) => sin(const ExpedientesPage()),
+            routes: [
+              GoRoute(
+                path: ':id',
+                pageBuilder: (_, s) => sin(ExpedientePage(id: s.pathParameters['id']!)),
+              ),
+            ],
+          ),
+          GoRoute(
+            path: '/clientes',
+            pageBuilder: (_, _) => sin(const ClientesPage()),
+            routes: [
+              GoRoute(
+                path: ':id',
+                pageBuilder: (_, s) => sin(ClientePage(id: s.pathParameters['id']!)),
+              ),
+            ],
+          ),
+          GoRoute(path: '/calendario', pageBuilder: (_, _) => sin(const CalendarioPage())),
+          GoRoute(
+            path: '/escritos',
+            pageBuilder: (_, _) => sin(const EscritosPage()),
+            routes: [
+              GoRoute(
+                path: 'nuevo',
+                pageBuilder: (_, s) => sin(NuevoEscritoPage(
+                  plantillaId: s.uri.queryParameters['plantilla'],
+                  expedienteId: s.uri.queryParameters['expediente'],
+                  escritoId: s.uri.queryParameters['escrito'],
+                )),
+              ),
+              GoRoute(
+                path: 'plantillas/:id',
+                pageBuilder: (_, s) => sin(PlantillaPage(id: s.pathParameters['id']!)),
+              ),
+            ],
+          ),
+          GoRoute(path: '/horas', pageBuilder: (_, _) => sin(const HorasPage())),
+          GoRoute(path: '/usuarios', pageBuilder: (_, _) => sin(const UsuariosPage())),
+          GoRoute(path: '/ajustes', pageBuilder: (_, _) => sin(const AjustesPage())),
+        ],
+      ),
+    ],
+  );
+});
+
+class BufeteApp extends ConsumerWidget {
+  const BufeteApp({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final despacho = ref.watch(ajustesProvider.select((a) => a.value?.despacho));
+    return MaterialApp.router(
+      title: despacho ?? 'Bufete',
+      debugShowCheckedModeBanner: false,
+      theme: tema(Brightness.light),
+      darkTheme: tema(Brightness.dark),
+      themeMode: ref.watch(modoOscuroProvider),
+      routerConfig: ref.watch(routerProvider),
+      locale: const Locale('es', 'ES'),
+      supportedLocales: const [Locale('es', 'ES')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    );
+  }
+}
