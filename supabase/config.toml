@@ -1,0 +1,21 @@
+project_id = "bufete"
+
+[api]
+schemas = ["public"]
+
+[db]
+major_version = 17
+
+[auth]
+site_url = "http://localhost:8080"
+additional_redirect_urls = ["http://localhost:8080"]
+# Las cuentas se crean por invitación desde la propia aplicación.
+enable_signup = false
+
+[auth.email]
+enable_signup = false
+enable_confirmations = true
+
+[functions.recordatorios]
+# La llama pg_cron con un secreto propio, no con un JWT de usuario.
+verify_jwt = false
