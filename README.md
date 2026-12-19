@@ -1,6 +1,6 @@
 # Bufete
 
-Aplicación web para despachos de abogados: expedientes, agenda procesal con cómputo de plazos, escritos a partir de plantillas y avisos por correo a abogados y clientes.
+Aplicación web para estudios de abogados en el Perú: expedientes, agenda procesal con cómputo de plazos, redacción de escritos y minutas con plantillas, membretes propios, consulta de DNI y RUC, y avisos por correo a abogados y clientes.
 
 Hecha con Flutter (web) y Supabase (Postgres, autenticación y funciones).
 
@@ -8,9 +8,12 @@ Hecha con Flutter (web) y Supabase (Postgres, autenticación y funciones).
 
 ## Qué hace
 
-- **Expedientes.** Referencia interna, autos, órgano, contraparte, responsable, honorarios y estado. Cada expediente tiene su historial de actuaciones, sus plazos, sus escritos y el tiempo dedicado.
-- **Agenda y plazos.** Vista mensual y del día, con vencimientos, vistas, reuniones y tareas. Calcula el último día de un plazo en días hábiles desde la notificación: excluye fines de semana, fiestas nacionales (Viernes Santo incluido), agosto, del 24 de diciembre al 6 de enero y los festivos autonómicos o locales que se configuren. Avisa si eliges una fecha inhábil y se puede exportar a Outlook, Google Calendar o Apple (`.ics`).
-- **Escritos desde plantillas.** Las plantillas son texto normal con marcadores `{{dato}}`. Al redactar, cada marcador se convierte en un campo; los datos del expediente (cliente, DNI, juzgado, autos, letrado…) se rellenan solos. La vista previa resalta lo que falta y el resultado se descarga en PDF o se guarda en el expediente.
+- **Expedientes.** N° de expediente judicial, juzgado o entidad, especialista legal, proceso, contraparte, responsable, honorarios y estado. Cada expediente tiene su historial de actuaciones, sus plazos, sus escritos y el tiempo dedicado.
+- **Agenda y plazos.** Vista mensual y del día, con vencimientos, audiencias, reuniones y tareas. Calcula el último día de un plazo en días hábiles desde el día siguiente a la notificación: excluye sábados, domingos, feriados nacionales (Jueves y Viernes Santo incluidos), el 4 de agosto (Día del Juez, opcional) y los feriados regionales o días no laborables que se añadan. Avisa si eliges una fecha inhábil y exporta a Outlook, Google Calendar o Apple (`.ics`).
+- **Redacción tipo Word.** El escrito se redacta sobre una hoja A4 con cinta de opciones: fuente y tamaño, negrita, cursiva, subrayado, tachado, subíndice y superíndice, color de letra y resaltado, viñetas y numeración, sangría, interlineado, alineación, buscar y reemplazar, deshacer, zoom y contador de palabras. Se descarga en **Word (.docx)** o PDF.
+- **Plantillas peruanas.** 35 modelos listos: escritos judiciales (apersonamiento, variación de domicilio procesal y casilla SINOE, apelación, medida cautelar, desalojo…), familia, laboral, penal, minutas notariales (compraventa, constitución de S.A.C. y E.I.R.L., donación, anticipo de legítima, poder, mutuo), sucesión intestada notarial, cartas notariales, conciliación extrajudicial, procedimiento administrativo (TUO de la Ley 27444, Ley 27806) y contratos. Los datos del expediente (cliente con sus generales, N° de expediente, juzgado, abogado, colegiatura, casilla…) se rellenan solos y el resto se completa en un formulario agrupado por interviniente. Los importes salen también en letras («MIL DOSCIENTOS CINCUENTA Y 00/100 SOLES»).
+- **Membretes y marcas de agua.** Se sube un Word en blanco con el membrete, el pie o la marca de agua ya puestos y queda como modelo. Al redactar se elige qué membrete usar; el Word descargado conserva la cabecera, el pie, la marca de agua y los márgenes del original, y la vista previa y el PDF los reproducen.
+- **Consulta de DNI y RUC.** Con la API de RomSystems, al escribir un DNI se rellenan nombres y apellidos; con un RUC, la razón social y el domicilio fiscal (y se avisa si el contribuyente está de baja o no habido). Ocupación, estado civil y domicilio real se escriben a mano. Funciona en la ficha del cliente y en cada DNI o RUC de las plantillas.
 - **Avisos por correo.** Recordatorio al responsable con la antelación elegida y el mismo día; aviso al cliente cuando se marca el plazo para ello; alerta si un vencimiento se queda sin marcar como hecho; agenda semanal los lunes. También se puede escribir al cliente desde la ficha del expediente. Todo queda en un historial.
 - **Usuarios y permisos.** Alta por invitación, con tres roles (administrador, abogado, asistente). Los permisos se aplican en la base de datos con RLS, no solo en la interfaz.
 - **Además:** búsqueda global (`Ctrl K`), panel de inicio con lo urgente, registro de horas con exportación a CSV, tema oscuro, registro de auditoría de cambios y diseño adaptado al móvil.
@@ -28,7 +31,9 @@ flutter pub get
 flutter run -d chrome
 ```
 
-Cuentas de prueba (contraseña `demo`): `marta@ibanezortega.es` (administradora), `javier@ibanezortega.es` (abogado) y `lucia@ibanezortega.es` (asistente).
+Cuentas de prueba (contraseña `demo`): `rosa@estudio-demo.pe` (administradora), `carlos@estudio-demo.pe` (abogado) y `milagros@estudio-demo.pe` (asistente).
+
+También se puede publicar en GitHub Pages: el flujo `.github/workflows/pages.yml` compila el modo demostración en cada cambio de `main`. Basta con activar *Settings → Pages → Source: GitHub Actions* (en una cuenta gratuita, Pages solo está disponible para repositorios públicos) y relanzar el flujo desde *Actions*. Queda en `https://<usuario>.github.io/bufete/`.
 
 ## Puesta en marcha con Supabase
 
@@ -40,6 +45,7 @@ Cuentas de prueba (contraseña `demo`): `marta@ibanezortega.es` (administradora)
    supabase db push
    supabase functions deploy notificar
    supabase functions deploy invitar-usuario
+   supabase functions deploy consulta-documento
    supabase functions deploy recordatorios --no-verify-jwt
    ```
 
@@ -48,9 +54,9 @@ Cuentas de prueba (contraseña `demo`): `marta@ibanezortega.es` (administradora)
    ```bash
    supabase secrets set \
      RESEND_API_KEY=re_... \
-     CORREO_REMITENTE="Despacho <avisos@tudominio.es>" \
-     NOMBRE_DESPACHO="Nombre del despacho" \
-     APP_URL=https://app.tudominio.es \
+     CORREO_REMITENTE="Estudio <avisos@tudominio.pe>" \
+     NOMBRE_DESPACHO="Nombre del estudio" \
+     APP_URL=https://app.tudominio.pe \
      CRON_SECRET=<cadena aleatoria larga>
    ```
 
@@ -61,11 +67,24 @@ Cuentas de prueba (contraseña `demo`): `marta@ibanezortega.es` (administradora)
    select vault.create_secret('<el mismo CRON_SECRET>', 'cron_secret');
    ```
 
-   La tarea se ejecuta cada día a las 05:30 UTC (ver `supabase/migrations/*_recordatorios.sql`).
+   La tarea se ejecuta cada día a las 6:45 de Lima (ver `supabase/migrations/*_recordatorios.sql`).
 
-5. En *Authentication → Settings* desactiva el registro público y pon la URL de la aplicación como *Site URL*. Crea el primer usuario desde *Authentication → Users*: será el administrador. El resto se invita desde la propia aplicación.
+5. Configura la consulta de DNI y RUC con tu cuenta de RomSystems. El token queda como secreto del proyecto y no llega al navegador:
 
-6. Compila la web con las claves del proyecto:
+   ```bash
+   supabase secrets set \
+     ROMSYSTEMS_TOKEN=<tu token> \
+     ROMSYSTEMS_URL_DNI='https://<endpoint de DNI>/{numero}' \
+     ROMSYSTEMS_URL_RUC='https://<endpoint de RUC>/{numero}'
+   ```
+
+   `{numero}` se sustituye por el documento. Si el proveedor pide el token en la URL, escribe `{token}` donde vaya; si no, se envía como `Authorization: Bearer`. La respuesta se interpreta en los formatos habituales (`nombres`, `apellidoPaterno`, `razonSocial`, `direccion`, `estado`, `condicion`…, en la raíz o dentro de `data`).
+
+   Sin servidor (modo demostración), la misma conexión se configura en *Ajustes → Consulta DNI y RUC*. Se guarda solo en ese navegador. Si el proveedor no admite llamadas desde el navegador (CORS), usa la función del servidor.
+
+6. En *Authentication → Settings* desactiva el registro público y pon la URL de la aplicación como *Site URL*. Crea el primer usuario desde *Authentication → Users*: será el administrador. El resto se invita desde la propia aplicación.
+
+7. Compila la web con las claves del proyecto:
 
    ```bash
    cp config/ejemplo.json config/produccion.json   # y rellena URL y clave publicable
@@ -78,18 +97,23 @@ Cuentas de prueba (contraseña `demo`): `marta@ibanezortega.es` (administradora)
 
 ```
 lib/
-  core/        cómputo de plazos, motor de plantillas, formato, .ics, tema
+  core/        cómputo de plazos, plantillas, importes en letras, Word (.docx),
+               lectura de membretes, consulta de DNI/RUC, .ics, tema
   data/        modelos, repositorio (Supabase y demostración), providers
   features/    una carpeta por sección de la aplicación
   widgets/     componentes comunes
 supabase/
   migrations/  esquema, RLS, auditoría, plantillas iniciales y cron
-  functions/   notificar, invitar-usuario y recordatorios (Deno)
-test/          pruebas del cómputo de plazos y de las plantillas
+  functions/   notificar, invitar-usuario, consulta-documento y recordatorios (Deno)
+assets/
+  membretes/   dos membretes de ejemplo (.docx)
+test/          plazos, plantillas, importes en letras, documento, membretes y consulta
 ```
 
 ## Notas
 
-- El cómputo de plazos sigue el criterio general de la LEC (arts. 130 y 133). Agosto y el periodo de Navidad se pueden activar o desactivar en *Ajustes*, donde también se añaden los festivos del partido judicial. Comprueba siempre los vencimientos críticos.
+- El cómputo de plazos sigue el criterio del artículo 147 del Código Procesal Civil: el plazo empieza al día siguiente de la notificación y solo corren los días hábiles. Los días no laborables que decreten el Gobierno o la Corte Superior se añaden en *Ajustes*. Comprueba siempre los vencimientos críticos.
+- Las plantillas se editan en *Escritos → Plantillas* con un marcado sencillo: `{{dato}}`, `{{monto:moneda}}`, `{{monto_letras:letras}}`, `{{vendedor_dni:dni}}`, `{{empresa_ruc:ruc}}`, `{{fecha_firma:fecha}}`; `>>` alinea a la derecha (sumilla), `^^` centra y `- ` hace viñeta; `**negrita**` y `++subrayado++`.
+- El Word sin membrete sale en A4 con márgenes de 2,5 cm (3 cm el izquierdo). Con membrete se respetan los del archivo subido.
 - El generador de PDF se carga de forma diferida: no pesa en la primera carga de la aplicación.
 - Las tipografías (Public Sans y Source Serif 4, licencia OFL) van incluidas y recortadas al juego de caracteres latino.
