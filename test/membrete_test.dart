@@ -44,6 +44,8 @@ void main() {
     expect(doc, contains('w:headerReference'));
     expect(doc, contains('<w:jc w:val="right"/>'));
     expect(zip.find('word/header1.xml'), isNotNull);
+    // Para revisarlos a mano en Word o LibreOffice.
+    Directory('build/pruebas').createSync(recursive: true);
     File('build/pruebas/con_membrete.docx').writeAsBytesSync(bytes);
     File('build/pruebas/sin_membrete.docx').writeAsBytesSync(generarDocx(parrafos));
   });
