@@ -10,7 +10,7 @@ import 'features/calendario/calendario_page.dart';
 import 'features/clientes/cliente_page.dart';
 import 'features/clientes/clientes_page.dart';
 import 'features/escritos/escritos_page.dart';
-import 'features/escritos/nuevo_escrito_page.dart';
+import 'features/escritos/nuevo_escrito_page.dart' deferred as redactor;
 import 'features/escritos/plantilla_page.dart';
 import 'features/expedientes/expediente_page.dart';
 import 'features/expedientes/expedientes_page.dart';
@@ -18,6 +18,7 @@ import 'features/horas/horas_page.dart';
 import 'features/inicio/inicio_page.dart';
 import 'features/shell/shell.dart';
 import 'features/usuarios/usuarios_page.dart';
+import 'widgets/diferida.dart';
 
 final modoOscuroProvider = NotifierProvider<ModoOscuro, ThemeMode>(ModoOscuro.new);
 
@@ -76,10 +77,14 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: 'nuevo',
-                pageBuilder: (_, s) => sin(NuevoEscritoPage(
-                  plantillaId: s.uri.queryParameters['plantilla'],
-                  expedienteId: s.uri.queryParameters['expediente'],
-                  escritoId: s.uri.queryParameters['escrito'],
+                // El editor (y su cinta de opciones) se descarga al abrirlo.
+                pageBuilder: (_, s) => sin(Diferida(
+                  cargar: redactor.loadLibrary,
+                  builder: () => redactor.NuevoEscritoPage(
+                    plantillaId: s.uri.queryParameters['plantilla'],
+                    expedienteId: s.uri.queryParameters['expediente'],
+                    escritoId: s.uri.queryParameters['escrito'],
+                  ),
                 )),
               ),
               GoRoute(
@@ -110,8 +115,8 @@ class BufeteApp extends ConsumerWidget {
       darkTheme: tema(Brightness.dark),
       themeMode: ref.watch(modoOscuroProvider),
       routerConfig: ref.watch(routerProvider),
-      locale: const Locale('es', 'ES'),
-      supportedLocales: const [Locale('es', 'ES')],
+      locale: const Locale('es', 'PE'),
+      supportedLocales: const [Locale('es', 'PE')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
     );
   }

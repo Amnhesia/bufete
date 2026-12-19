@@ -8,6 +8,8 @@ import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
 import '../../widgets/comunes.dart';
+import '../shell/buscador.dart' show normalizar;
+import 'membretes.dart';
 
 class EscritosPage extends ConsumerStatefulWidget {
   const EscritosPage({super.key});
@@ -18,6 +20,7 @@ class EscritosPage extends ConsumerStatefulWidget {
 
 class _EscritosPageState extends ConsumerState<EscritosPage> {
   String? _categoria;
+  String _buscar = '';
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +31,8 @@ class _EscritosPageState extends ConsumerState<EscritosPage> {
     return Pagina(children: [
       Cabecera(
         'Escritos',
-        subtitulo: 'Elige una plantilla, rellena los datos y descarga el documento listo para firmar.',
+        subtitulo: 'Escritos, minutas, cartas notariales y solicitudes: elige un modelo, completa los datos '
+            'y edítalo como en Word antes de descargarlo.',
         acciones: [
           if (usuario.puedeEditarPlantillas)
             OutlinedButton.icon(
@@ -45,9 +49,24 @@ class _EscritosPageState extends ConsumerState<EscritosPage> {
       ),
       Asincrono(ref.watch(plantillasProvider), builder: (List<Plantilla> plantillas) {
         final categorias = {for (final p in plantillas) p.categoria}.toList()..sort();
-        final visibles =
-            plantillas.where((p) => _categoria == null || p.categoria == _categoria).toList();
+        final q = normalizar(_buscar);
+        final visibles = plantillas
+            .where((p) => _categoria == null || p.categoria == _categoria)
+            .where((p) => q.isEmpty || normalizar('${p.nombre} ${p.descripcion ?? ''}').contains(q))
+            .toList();
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SizedBox(
+            width: 420,
+            child: TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search, size: 20),
+                hintText: 'Buscar modelo: apersonamiento, compraventa, alimentos…',
+                isDense: true,
+              ),
+              onChanged: (v) => setState(() => _buscar = v),
+            ),
+          ),
+          const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
             ChoiceChip(
               label: const Text('Todas'),
@@ -76,6 +95,8 @@ class _EscritosPageState extends ConsumerState<EscritosPage> {
         ]);
       }),
       const SizedBox(height: 28),
+      const GestorMembretes(),
+      const SizedBox(height: 20),
       Seccion(
         titulo: 'Redactados recientemente',
         relleno: false,
@@ -145,8 +166,11 @@ class _TarjetaPlantilla extends StatelessWidget {
             Text(
               manuales == 0
                   ? 'Se rellena sola desde el expediente'
-                  : '$manuales ${manuales == 1 ? 'dato' : 'datos'} por completar · '
-                      '${campos.length - manuales} automáticos',
+                  : [
+                      '$manuales ${manuales == 1 ? 'dato' : 'datos'} por completar',
+                      if (campos.length > manuales)
+                        '${campos.length - manuales} ${campos.length - manuales == 1 ? 'automático' : 'automáticos'}',
+                    ].join(' · '),
               style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.primary),
             ),
           ]),
