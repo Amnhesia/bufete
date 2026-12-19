@@ -111,6 +111,7 @@ alter table public.plazos         enable row level security;
 alter table public.actuaciones    enable row level security;
 alter table public.plantillas     enable row level security;
 alter table public.escritos       enable row level security;
+alter table public.membretes      enable row level security;
 alter table public.horas          enable row level security;
 alter table public.notificaciones enable row level security;
 alter table public.ajustes        enable row level security;
@@ -147,6 +148,14 @@ create policy "edicion" on public.plantillas for update to authenticated
 create policy "borrado" on public.plantillas for delete to authenticated
   using (public.rol_actual() in ('admin', 'abogado'));
 
+create policy "lectura" on public.membretes for select to authenticated using (public.es_activo());
+create policy "alta" on public.membretes for insert to authenticated
+  with check (public.rol_actual() in ('admin', 'abogado'));
+create policy "edicion" on public.membretes for update to authenticated
+  using (public.rol_actual() in ('admin', 'abogado'));
+create policy "borrado" on public.membretes for delete to authenticated
+  using (public.rol_actual() in ('admin', 'abogado'));
+
 create policy "lectura" on public.horas for select to authenticated using (public.es_activo());
 create policy "alta" on public.horas for insert to authenticated
   with check (public.es_activo() and (usuario_id = auth.uid() or public.es_admin()));
@@ -163,3 +172,15 @@ create policy "alta" on public.ajustes for insert to authenticated with check (p
 create policy "edicion" on public.ajustes for update to authenticated using (public.es_admin());
 
 create policy "lectura" on public.auditoria for select to authenticated using (public.es_admin());
+
+-- Archivos de membrete (.docx). Bucket privado: se descargan con la sesión.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('membretes', 'membretes', false, 10485760,
+        array['application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
+
+create policy "membretes: lectura" on storage.objects for select to authenticated
+  using (bucket_id = 'membretes' and public.es_activo());
+create policy "membretes: alta" on storage.objects for insert to authenticated
+  with check (bucket_id = 'membretes' and public.rol_actual() in ('admin', 'abogado'));
+create policy "membretes: borrado" on storage.objects for delete to authenticated
+  using (bucket_id = 'membretes' and public.rol_actual() in ('admin', 'abogado'));

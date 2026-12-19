@@ -1,45 +1,32 @@
 import 'formato.dart';
 
-/// Cómputo de plazos procesales.
+/// Cómputo de plazos procesales en días hábiles.
 ///
-/// Por defecto sigue el criterio español (arts. 130 y 133 LEC):
-/// sábados, domingos, festivos y agosto son inhábiles, y el cómputo empieza
-/// el día siguiente a la notificación. Todo es configurable desde Ajustes
-/// porque los festivos autonómicos y locales cambian según el partido judicial.
+/// Por defecto aplica el calendario peruano: sábados, domingos y feriados
+/// nacionales son inhábiles y el plazo corre desde el día siguiente a la
+/// notificación. Los días no laborables que decrete el Gobierno o la Corte
+/// Superior se añaden desde Ajustes.
 class CalendarioProcesal {
-  const CalendarioProcesal({
-    this.agostoInhabil = true,
-    this.navidadInhabil = true,
-    this.festivos = const {},
-  });
+  const CalendarioProcesal({this.diaDelJuez = true, this.festivos = const {}});
 
-  final bool agostoInhabil;
+  /// 4 de agosto, no laborable en el Poder Judicial.
+  final bool diaDelJuez;
 
-  /// Del 24 de diciembre al 6 de enero.
-  final bool navidadInhabil;
-
-  /// Festivos adicionales (autonómicos, locales). Se comparan por día.
+  /// Feriados regionales y días no laborables adicionales.
   final Set<DateTime> festivos;
 
   bool esHabil(DateTime dia) {
     final d = soloDia(dia);
-    if (d.weekday == DateTime.saturday || d.weekday == DateTime.sunday) {
-      return false;
-    }
-    if (agostoInhabil && d.month == DateTime.august) return false;
-    if (navidadInhabil &&
-        ((d.month == DateTime.december && d.day >= 24) ||
-            (d.month == DateTime.january && d.day <= 6))) {
-      return false;
-    }
-    if (festivosNacionales(d.year).contains(d)) return false;
+    if (d.weekday == DateTime.saturday || d.weekday == DateTime.sunday) return false;
+    if (diaDelJuez && d.month == DateTime.august && d.day == 4) return false;
+    if (feriadosNacionales(d.year).contains(d)) return false;
     return !festivos.contains(d);
   }
 
   DateTime siguienteHabil(DateTime dia) {
     var d = soloDia(dia);
     while (!esHabil(d)) {
-      d = d.add(const Duration(days: 1));
+      d = DateTime(d.year, d.month, d.day + 1);
     }
     return d;
   }
@@ -47,13 +34,11 @@ class CalendarioProcesal {
   /// Último día del plazo.
   ///
   /// Con [habiles] se cuentan solo días hábiles. Si no, se cuentan días
-  /// naturales y, si el último cae en inhábil, se traslada al siguiente hábil.
+  /// calendario y, si el último cae en inhábil, se traslada al siguiente hábil.
   DateTime vencimiento(DateTime notificacion, int dias, {bool habiles = true}) {
     assert(dias > 0);
     var d = soloDia(notificacion);
-    if (!habiles) {
-      return siguienteHabil(DateTime(d.year, d.month, d.day + dias));
-    }
+    if (!habiles) return siguienteHabil(DateTime(d.year, d.month, d.day + dias));
     var restantes = dias;
     while (restantes > 0) {
       d = DateTime(d.year, d.month, d.day + 1);
@@ -75,23 +60,29 @@ class CalendarioProcesal {
   }
 }
 
-final _cacheFestivos = <int, Set<DateTime>>{};
+final _cache = <int, Set<DateTime>>{};
 
-/// Fiestas nacionales comunes a todo el territorio, incluido Viernes Santo.
-Set<DateTime> festivosNacionales(int anio) {
-  return _cacheFestivos.putIfAbsent(anio, () {
+/// Feriados nacionales del Perú, incluidos Jueves y Viernes Santo.
+Set<DateTime> feriadosNacionales(int anio) {
+  return _cache.putIfAbsent(anio, () {
     final pascua = domingoDePascua(anio);
     return {
-      DateTime(anio, 1, 1),
-      DateTime(anio, 1, 6),
-      DateTime(pascua.year, pascua.month, pascua.day - 2),
-      DateTime(anio, 5, 1),
-      DateTime(anio, 8, 15),
-      DateTime(anio, 10, 12),
-      DateTime(anio, 11, 1),
-      DateTime(anio, 12, 6),
-      DateTime(anio, 12, 8),
-      DateTime(anio, 12, 25),
+      DateTime(anio, 1, 1), // Año Nuevo
+      DateTime(pascua.year, pascua.month, pascua.day - 3), // Jueves Santo
+      DateTime(pascua.year, pascua.month, pascua.day - 2), // Viernes Santo
+      DateTime(anio, 5, 1), // Día del Trabajo
+      DateTime(anio, 6, 7), // Batalla de Arica y Día de la Bandera
+      DateTime(anio, 6, 29), // San Pedro y San Pablo
+      DateTime(anio, 7, 23), // Día de la Fuerza Aérea del Perú
+      DateTime(anio, 7, 28), // Fiestas Patrias
+      DateTime(anio, 7, 29),
+      DateTime(anio, 8, 6), // Batalla de Junín
+      DateTime(anio, 8, 30), // Santa Rosa de Lima
+      DateTime(anio, 10, 8), // Combate de Angamos
+      DateTime(anio, 11, 1), // Todos los Santos
+      DateTime(anio, 12, 8), // Inmaculada Concepción
+      DateTime(anio, 12, 9), // Batalla de Ayacucho
+      DateTime(anio, 12, 25), // Navidad
     };
   });
 }

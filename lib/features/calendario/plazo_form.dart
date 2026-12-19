@@ -125,7 +125,7 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
               showSelectedIcon: false,
               onSelectionChanged: (s) => setState(() {
                 _tipo = s.first;
-                if (_tipo == TipoPlazo.vista || _tipo == TipoPlazo.reunion) _todoElDia = false;
+                if (_tipo == TipoPlazo.audiencia || _tipo == TipoPlazo.reunion) _todoElDia = false;
               }),
             ),
             const SizedBox(height: 18),
@@ -157,7 +157,7 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
                 value: _calcular,
                 onChanged: (v) => setState(() => _calcular = v),
                 title: const Text('Calcular desde la notificación'),
-                subtitle: const Text('Cómputo en días hábiles según el calendario del despacho'),
+                subtitle: const Text('Cómputo en días hábiles según el calendario del estudio'),
               ),
               const SizedBox(height: 8),
             ],

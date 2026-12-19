@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/config.dart';
+import '../../core/consulta.dart';
 import '../../core/dias_habiles.dart';
 import '../../core/formato.dart';
 import '../../core/tema.dart';
@@ -22,6 +24,8 @@ class AjustesPage extends ConsumerWidget {
       const SizedBox(height: 20),
       Asincrono(ref.watch(ajustesProvider),
           builder: (Ajustes a) => _Despacho(a, editable: yo.esAdmin, key: ValueKey(a))),
+      const SizedBox(height: 20),
+      const _Consulta(),
       const SizedBox(height: 20),
       const _Historial(),
       if (repo is RepositorioDemo) ...[
@@ -70,12 +74,14 @@ class _Perfil extends ConsumerStatefulWidget {
 class _PerfilState extends ConsumerState<_Perfil> {
   late final _nombre = TextEditingController(text: widget.yo.nombre);
   late final _colegiado = TextEditingController(text: widget.yo.colegiado);
+  late final _casilla = TextEditingController(text: widget.yo.casilla);
   late bool _avisos = widget.yo.avisosCorreo;
 
   @override
   void dispose() {
     _nombre.dispose();
     _colegiado.dispose();
+    _casilla.dispose();
     super.dispose();
   }
 
@@ -86,7 +92,14 @@ class _PerfilState extends ConsumerState<_Perfil> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Rejilla(children: [
           TextField(controller: _nombre, decoration: const InputDecoration(labelText: 'Nombre')),
-          TextField(controller: _colegiado, decoration: const InputDecoration(labelText: 'N.º de colegiado')),
+          TextField(
+            controller: _colegiado,
+            decoration: const InputDecoration(labelText: 'Registro del colegio', hintText: 'CAL 45872'),
+          ),
+          TextField(
+            controller: _casilla,
+            decoration: const InputDecoration(labelText: 'Casilla electrónica SINOE', hintText: '84512'),
+          ),
         ]),
         const SizedBox(height: 6),
         SwitchListTile(
@@ -106,6 +119,7 @@ class _PerfilState extends ConsumerState<_Perfil> {
                 () => ref.read(repoProvider).guardarUsuario(widget.yo.copyWith(
                       nombre: _nombre.text.trim(),
                       colegiado: _colegiado.text.trim(),
+                      casilla: _casilla.text.trim(),
                       avisosCorreo: _avisos,
                     )),
                 hecho: 'Perfil actualizado',
@@ -133,8 +147,10 @@ class _Despacho extends ConsumerStatefulWidget {
 class _DespachoState extends ConsumerState<_Despacho> {
   late final _nombre = TextEditingController(text: widget.ajustes.despacho);
   late final _ciudad = TextEditingController(text: widget.ajustes.ciudad);
-  late bool _agosto = widget.ajustes.agostoInhabil;
-  late bool _navidad = widget.ajustes.navidadInhabil;
+  late final _domicilio = TextEditingController(text: widget.ajustes.domicilioProcesal);
+  late bool _diaDelJuez = widget.ajustes.diaDelJuez;
+  late String _fuente = widget.ajustes.fuente;
+  late double _tamano = widget.ajustes.tamano;
   late final List<DateTime> _festivos = [...widget.ajustes.festivos]..sort();
   late int _aviso = widget.ajustes.avisoDias;
   late bool _resumen = widget.ajustes.resumenSemanal;
@@ -143,6 +159,7 @@ class _DespachoState extends ConsumerState<_Despacho> {
   void dispose() {
     _nombre.dispose();
     _ciudad.dispose();
+    _domicilio.dispose();
     super.dispose();
   }
 
@@ -152,11 +169,14 @@ class _DespachoState extends ConsumerState<_Despacho> {
       () => ref.read(repoProvider).guardarAjustes(Ajustes(
             despacho: _nombre.text.trim(),
             ciudad: _ciudad.text.trim(),
-            agostoInhabil: _agosto,
-            navidadInhabil: _navidad,
+            domicilioProcesal: _domicilio.text.trim(),
+            diaDelJuez: _diaDelJuez,
             festivos: _festivos,
             avisoDias: _aviso,
             resumenSemanal: _resumen,
+            fuente: _fuente,
+            tamano: _tamano,
+            membreteId: widget.ajustes.membreteId,
           )),
       hecho: 'Ajustes guardados',
     );
@@ -166,7 +186,7 @@ class _DespachoState extends ConsumerState<_Despacho> {
   Future<void> _anadirFestivo() async {
     final d = await showDatePicker(
       context: context,
-      helpText: 'Festivo autonómico o local',
+      helpText: 'Feriado regional o día no laborable',
       firstDate: DateTime(DateTime.now().year - 1),
       lastDate: DateTime(DateTime.now().year + 3),
     );
@@ -178,18 +198,53 @@ class _DespachoState extends ConsumerState<_Despacho> {
     final t = Tonos.of(context);
     final e = widget.editable;
     final anio = DateTime.now().year;
-    final nacionales = festivosNacionales(anio).toList()..sort();
+    final nacionales = feriadosNacionales(anio).toList()..sort();
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Seccion(
-        titulo: 'Despacho',
+        titulo: 'Estudio',
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Rejilla(children: [
+            TextField(
+                controller: _nombre,
+                enabled: e,
+                decoration: const InputDecoration(labelText: 'Nombre del estudio')),
+            TextField(
+                controller: _ciudad,
+                enabled: e,
+                decoration:
+                    const InputDecoration(labelText: 'Ciudad', helperText: 'Para el lugar y fecha de los escritos')),
+          ]),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _domicilio,
+            enabled: e,
+            decoration: const InputDecoration(
+              labelText: 'Domicilio procesal',
+              helperText: 'Se propone al apersonarse. Ej.: Av. Abancay 210, of. 504, Cercado de Lima',
+            ),
+          ),
+        ]),
+      ),
+      const SizedBox(height: 20),
+      Seccion(
+        titulo: 'Documentos',
         child: Rejilla(children: [
-          TextField(
-              controller: _nombre, enabled: e, decoration: const InputDecoration(labelText: 'Nombre del despacho')),
-          TextField(
-              controller: _ciudad,
-              enabled: e,
-              decoration: const InputDecoration(labelText: 'Ciudad', helperText: 'Se usa en el pie de los escritos')),
+          DropdownButtonFormField<String>(
+            initialValue: fuentesDocumento.contains(_fuente) ? _fuente : 'Arial',
+            decoration: const InputDecoration(labelText: 'Fuente de los escritos'),
+            items: [for (final f in fuentesDocumento) DropdownMenuItem(value: f, child: Text(f))],
+            onChanged: e ? (v) => setState(() => _fuente = v!) : null,
+          ),
+          DropdownButtonFormField<double>(
+            initialValue: _tamano,
+            decoration: const InputDecoration(labelText: 'Tamaño'),
+            items: [
+              for (final t in const [10.0, 11.0, 12.0, 13.0, 14.0])
+                DropdownMenuItem(value: t, child: Text('${t.toInt()} pt')),
+            ],
+            onChanged: e ? (v) => setState(() => _tamano = v!) : null,
+          ),
         ]),
       ),
       const SizedBox(height: 20),
@@ -197,31 +252,25 @@ class _DespachoState extends ConsumerState<_Despacho> {
         titulo: 'Calendario procesal',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(
-            'Sábados, domingos y fiestas nacionales son siempre inhábiles. '
-            'Añade aquí los festivos de tu comunidad y de tu partido judicial.',
+            'Sábados, domingos y feriados nacionales son siempre inhábiles. '
+            'Añade los feriados regionales y los días no laborables que declare el Gobierno o tu Corte Superior.',
             style: TextStyle(color: t.tenue, fontSize: 13.5),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            value: _agosto,
-            onChanged: e ? (v) => setState(() => _agosto = v) : null,
-            title: const Text('Agosto inhábil'),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _navidad,
-            onChanged: e ? (v) => setState(() => _navidad = v) : null,
-            title: const Text('Del 24 de diciembre al 6 de enero inhábiles'),
+            value: _diaDelJuez,
+            onChanged: e ? (v) => setState(() => _diaDelJuez = v) : null,
+            title: const Text('4 de agosto, Día del Juez, inhábil'),
           ),
           const SizedBox(height: 8),
-          Text('Fiestas nacionales $anio', style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text('Feriados nacionales $anio', style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
           Text(nacionales.map((d) => '${d.day} ${mesCorto(d)}').join(' · '),
               style: TextStyle(color: t.tenue, fontSize: 13)),
           const SizedBox(height: 16),
           Row(children: [
             const Expanded(
-                child: Text('Festivos autonómicos y locales', style: TextStyle(fontWeight: FontWeight.w600))),
+                child: Text('Feriados regionales y días no laborables', style: TextStyle(fontWeight: FontWeight.w600))),
             if (e)
               TextButton.icon(
                 onPressed: _anadirFestivo,
@@ -271,7 +320,7 @@ class _DespachoState extends ConsumerState<_Despacho> {
         const SizedBox(height: 14),
         Align(
           alignment: Alignment.centerRight,
-          child: FilledButton(onPressed: _guardar, child: const Text('Guardar ajustes del despacho')),
+          child: FilledButton(onPressed: _guardar, child: const Text('Guardar ajustes del estudio')),
         ),
       ],
     ]);
@@ -303,6 +352,122 @@ class _Historial extends ConsumerWidget {
             ),
         ]);
       }),
+    );
+  }
+}
+
+/// Conexión con el servicio de consulta de DNI y RUC. Se guarda en este
+/// navegador: el token no se sube a la base de datos.
+class _Consulta extends ConsumerStatefulWidget {
+  const _Consulta();
+
+  @override
+  ConsumerState<_Consulta> createState() => _ConsultaState();
+}
+
+class _ConsultaState extends ConsumerState<_Consulta> {
+  late final _actual = ConfigConsulta.leer(ref.read(prefsProvider));
+  late final _dni = TextEditingController(text: _actual.urlDni);
+  late final _ruc = TextEditingController(text: _actual.urlRuc);
+  late final _token = TextEditingController(text: _actual.token);
+  final _prueba = TextEditingController();
+  bool _verToken = false;
+  bool _probando = false;
+  String? _resultado;
+
+  @override
+  void dispose() {
+    for (final c in [_dni, _ruc, _token, _prueba]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  ConfigConsulta get _config =>
+      ConfigConsulta(urlDni: _dni.text.trim(), urlRuc: _ruc.text.trim(), token: _token.text.trim());
+
+  Future<void> _guardar() async {
+    await _config.guardar(ref.read(prefsProvider));
+    if (mounted) aviso(context, 'Conexión guardada en este navegador');
+  }
+
+  Future<void> _probar() async {
+    final n = _prueba.text.trim();
+    final tipo = n.length == 11 ? TipoDocumento.ruc : TipoDocumento.dni;
+    setState(() {
+      _probando = true;
+      _resultado = null;
+    });
+    try {
+      final r = await _config.consultar(tipo, n);
+      _resultado = [r.nombre, r.domicilio, r.advertencia].nonNulls.join(' · ');
+    } on ErrorConsulta catch (e) {
+      _resultado = e.mensaje;
+    }
+    if (mounted) setState(() => _probando = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tonos.of(context);
+    return Seccion(
+      titulo: 'Consulta DNI y RUC (RomSystems)',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(
+          'Al escribir un DNI se completan los nombres; con un RUC, la razón social y el domicilio fiscal. '
+          'En las direcciones, {numero} se sustituye por el documento y {token} por el token; si no pones '
+          '{token}, se envía como «Authorization: Bearer». Se guarda solo en este navegador.'
+          '${Config.modoDemo ? '' : ' Si lo dejas vacío, se usa la función del servidor.'}',
+          style: TextStyle(color: t.tenue, fontSize: 13.5),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _dni,
+          decoration: const InputDecoration(
+              labelText: 'Dirección de consulta de DNI', hintText: 'https://…/dni/{numero}'),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _ruc,
+          decoration: const InputDecoration(
+              labelText: 'Dirección de consulta de RUC', hintText: 'https://…/ruc/{numero}'),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _token,
+          obscureText: !_verToken,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: 'Token',
+            suffixIcon: IconButton(
+              tooltip: _verToken ? 'Ocultar' : 'Mostrar',
+              onPressed: () => setState(() => _verToken = !_verToken),
+              icon: Icon(_verToken ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 20),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SizedBox(
+            width: 220,
+            child: TextField(
+              controller: _prueba,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Probar con un DNI o RUC', isDense: true),
+              onSubmitted: (_) => _probar(),
+            ),
+          ),
+          OutlinedButton(onPressed: _probando ? null : _probar, child: const Text('Probar')),
+          FilledButton(onPressed: _guardar, child: const Text('Guardar conexión')),
+        ]),
+        if (_probando || _resultado != null) ...[
+          const SizedBox(height: 10),
+          _probando
+              ? const LinearProgressIndicator(minHeight: 2)
+              : Text(_resultado!, style: TextStyle(fontSize: 13.5, color: t.tenue)),
+        ],
+      ]),
     );
   }
 }

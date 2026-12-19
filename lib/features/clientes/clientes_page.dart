@@ -68,7 +68,7 @@ class _ClientesPageState extends ConsumerState<ClientesPage> {
               ListTile(
                 leading: Avatar(c.nombre, radio: 17),
                 title: Text(c.nombre, style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text([c.documento, c.email, c.telefono].nonNulls.join(' · '),
+                subtitle: Text([c.identificacion, c.email, c.telefono].nonNulls.join(' · '),
                     maxLines: 1, overflow: TextOverflow.ellipsis),
                 trailing: Text(
                   switch (activos[c.id] ?? 0) {

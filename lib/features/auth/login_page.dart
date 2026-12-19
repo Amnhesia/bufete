@@ -75,7 +75,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 children: [
                   Text('Acceso', style: Theme.of(context).textTheme.headlineMedium),
                   const SizedBox(height: 6),
-                  Text('Entra con la cuenta que te ha dado el despacho.',
+                  Text('Entra con la cuenta que te ha dado el estudio.',
                       style: TextStyle(color: t.tenue)),
                   const SizedBox(height: 28),
                   TextFormField(
@@ -159,7 +159,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                     ),
                     const SizedBox(height: 18),
                     Text(
-                      'Expedientes, agenda procesal y escritos del despacho en un mismo sitio.',
+                      'Expedientes, agenda procesal y escritos del estudio en un mismo sitio.',
                       style: TextStyle(color: t.barraTexto, fontSize: 15),
                     ),
                   ],
@@ -182,9 +182,9 @@ class _CuentasDemo extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Tonos.of(context);
     const cuentas = [
-      ('marta@ibanezortega.es', 'Marta Ibáñez', 'Administradora'),
-      ('javier@ibanezortega.es', 'Javier Ortega', 'Abogado'),
-      ('lucia@ibanezortega.es', 'Lucía Fernández', 'Asistente'),
+      ('rosa@estudio-demo.pe', 'Rosa Quispe', 'Administradora'),
+      ('carlos@estudio-demo.pe', 'Carlos Huamán', 'Abogado'),
+      ('milagros@estudio-demo.pe', 'Milagros Paredes', 'Asistente'),
     ];
     return Container(
       decoration: BoxDecoration(

@@ -1,4 +1,4 @@
--- Esquema principal. Un proyecto de Supabase = un despacho.
+-- Esquema principal. Un proyecto de Supabase = un estudio.
 
 create type public.rol as enum ('admin', 'abogado', 'asistente');
 
@@ -8,6 +8,7 @@ create table public.perfiles (
   email         text not null,
   rol           public.rol not null default 'asistente',
   colegiado     text,
+  casilla       text,
   activo        boolean not null default false,
   avisos_correo boolean not null default true,
   creado        timestamptz not null default now()
@@ -15,12 +16,17 @@ create table public.perfiles (
 
 create table public.clientes (
   id            uuid primary key default gen_random_uuid(),
-  nombre        text not null,
-  documento     text,
-  email         text,
-  telefono      text,
-  domicilio     text,
-  notas         text,
+  nombre         text not null,
+  tipo_documento text not null default 'dni'
+                 check (tipo_documento in ('dni', 'ruc', 'ce', 'pasaporte')),
+  documento      text,
+  email          text,
+  telefono       text,
+  domicilio      text,
+  ocupacion      text,
+  estado_civil   text,
+  representante  text,
+  notas          text,
   avisos_correo boolean not null default true,
   creado        timestamptz not null default now()
 );
@@ -38,6 +44,7 @@ create table public.expedientes (
                  check (estado in ('abierto', 'tramite', 'suspendido', 'archivado')),
   autos          text,
   organo         text,
+  especialista   text,
   procedimiento  text,
   contraparte    text,
   responsable_id uuid references public.perfiles on delete set null,
@@ -53,7 +60,7 @@ create table public.plazos (
   titulo         text not null,
   fecha          timestamptz not null,
   tipo           text not null default 'vencimiento'
-                 check (tipo in ('vencimiento', 'vista', 'reunion', 'tarea')),
+                 check (tipo in ('vencimiento', 'audiencia', 'reunion', 'tarea')),
   expediente_id  uuid references public.expedientes on delete cascade,
   responsable_id uuid references public.perfiles on delete set null,
   todo_el_dia    boolean not null default true,
@@ -85,11 +92,24 @@ create table public.plantillas (
   actualizada timestamptz not null default now()
 );
 
+-- Word en blanco con el membrete o la marca de agua. El archivo está en el
+-- bucket «membretes»; aquí solo la ficha.
+create table public.membretes (
+  id          uuid primary key default gen_random_uuid(),
+  nombre      text not null,
+  archivo     text not null,
+  descripcion text,
+  creado      timestamptz not null default now()
+);
+
 create table public.escritos (
   id            uuid primary key default gen_random_uuid(),
   titulo        text not null,
   contenido     text not null,
   datos         jsonb not null default '{}',
+  -- Texto con formato tal como queda en el editor (operaciones Delta).
+  delta         jsonb,
+  membrete_id   uuid references public.membretes on delete set null,
   expediente_id uuid references public.expedientes on delete cascade,
   plantilla_id  uuid references public.plantillas on delete set null,
   autor_id      uuid references public.perfiles on delete set null,
@@ -126,13 +146,16 @@ create index on public.notificaciones (creada desc);
 
 create table public.ajustes (
   id              smallint primary key default 1 check (id = 1),
-  despacho        text not null default 'Mi despacho',
-  ciudad          text not null default '',
-  agosto_inhabil  boolean not null default true,
-  navidad_inhabil boolean not null default true,
-  festivos        date[] not null default '{}',
-  aviso_dias      smallint not null default 3,
-  resumen_semanal boolean not null default true
+  despacho           text not null default 'Mi estudio',
+  ciudad             text not null default 'Lima',
+  domicilio_procesal text,
+  dia_del_juez       boolean not null default true,
+  festivos           date[] not null default '{}',
+  aviso_dias         smallint not null default 3,
+  resumen_semanal    boolean not null default true,
+  fuente             text not null default 'Arial',
+  tamano             numeric(4, 1) not null default 12,
+  membrete_id        uuid references public.membretes on delete set null
 );
 insert into public.ajustes (id) values (1);
 

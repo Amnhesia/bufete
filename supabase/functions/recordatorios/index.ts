@@ -10,7 +10,7 @@
 import { admin, json } from "../_shared/comun.ts";
 import { enviarCorreo } from "../_shared/correo.ts";
 
-const ZONA = Deno.env.get("ZONA_HORARIA") ?? "Europe/Madrid";
+const ZONA = Deno.env.get("ZONA_HORARIA") ?? "America/Lima";
 const APP = Deno.env.get("APP_URL") ?? "";
 
 const diaLocal = (d: Date) =>
@@ -21,7 +21,7 @@ const diasEntre = (a: string, b: string) =>
   Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86_400_000);
 
 const fechaLarga = (d: Date, conHora: boolean) =>
-  new Intl.DateTimeFormat("es-ES", {
+  new Intl.DateTimeFormat("es-PE", {
     timeZone: ZONA,
     weekday: "long",
     day: "numeric",
@@ -31,7 +31,7 @@ const fechaLarga = (d: Date, conHora: boolean) =>
 
 const TIPOS: Record<string, string> = {
   vencimiento: "Vencimiento",
-  vista: "Vista",
+  audiencia: "Audiencia",
   reunion: "Reunión",
   tarea: "Tarea",
 };

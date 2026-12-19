@@ -19,16 +19,17 @@ Future<void> main() async {
   Intl.defaultLocale = 'es';
   await initializeDateFormatting('es');
 
+  final prefs = await SharedPreferences.getInstance();
   final Repositorio repo;
   if (Config.modoDemo) {
-    repo = RepositorioDemo(await SharedPreferences.getInstance());
+    repo = RepositorioDemo(prefs);
   } else {
     await Supabase.initialize(url: Config.supabaseUrl, publishableKey: Config.supabaseKey);
-    repo = RepositorioSupabase(Supabase.instance.client);
+    repo = RepositorioSupabase(Supabase.instance.client, prefs);
   }
 
   runApp(ProviderScope(
-    overrides: [repoProvider.overrideWithValue(repo)],
+    overrides: [repoProvider.overrideWithValue(repo), prefsProvider.overrideWithValue(prefs)],
     child: const BufeteApp(),
   ));
 }

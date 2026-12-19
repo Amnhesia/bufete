@@ -177,9 +177,10 @@ class _Resumen extends ConsumerWidget {
     final datos = Seccion(
       titulo: 'Datos del procedimiento',
       child: Rejilla(children: [
-        Dato('Procedimiento', e.procedimiento),
-        Dato('N.º de autos', e.autos),
-        Dato('Órgano', e.organo),
+        Dato('N° de expediente', e.autos),
+        Dato('Juzgado o entidad', e.organo),
+        Dato('Especialista', e.especialista),
+        Dato('Proceso', e.procedimiento),
         Dato('Parte contraria', e.contraparte),
         Dato('Materia', e.materia),
         Dato('Responsable', resp?.nombre),

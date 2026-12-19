@@ -21,6 +21,7 @@ class Usuario {
     required this.email,
     this.rol = Rol.abogado,
     this.colegiado,
+    this.casilla,
     this.activo = true,
     this.avisosCorreo = true,
   });
@@ -29,7 +30,12 @@ class Usuario {
   final String nombre;
   final String email;
   final Rol rol;
+
+  /// Registro en el colegio de abogados, p. ej. `CAL 45872`.
   final String? colegiado;
+
+  /// Casilla electrónica del Poder Judicial (SINOE).
+  final String? casilla;
   final bool activo;
   final bool avisosCorreo;
 
@@ -42,6 +48,7 @@ class Usuario {
         email: m['email'] as String? ?? '',
         rol: Rol.desde(m['rol'] as String?),
         colegiado: _texto(m['colegiado']),
+        casilla: _texto(m['casilla']),
         activo: m['activo'] as bool? ?? true,
         avisosCorreo: m['avisos_correo'] as bool? ?? true,
       );
@@ -52,52 +59,100 @@ class Usuario {
         'email': email,
         'rol': rol.name,
         'colegiado': colegiado,
+        'casilla': casilla,
         'activo': activo,
         'avisos_correo': avisosCorreo,
       };
 
-  Usuario copyWith({String? nombre, Rol? rol, String? colegiado, bool? activo, bool? avisosCorreo}) =>
+  Usuario copyWith({
+    String? nombre,
+    Rol? rol,
+    String? colegiado,
+    String? casilla,
+    bool? activo,
+    bool? avisosCorreo,
+  }) =>
       Usuario(
         id: id,
         nombre: nombre ?? this.nombre,
         email: email,
         rol: rol ?? this.rol,
         colegiado: colegiado ?? this.colegiado,
+        casilla: casilla ?? this.casilla,
         activo: activo ?? this.activo,
         avisosCorreo: avisosCorreo ?? this.avisosCorreo,
       );
 }
 
+enum TipoDocumento {
+  dni('DNI', 8),
+  ruc('RUC', 11),
+  ce('Carné de extranjería', null),
+  pasaporte('Pasaporte', null);
+
+  const TipoDocumento(this.etiqueta, this.digitos);
+  final String etiqueta;
+
+  /// Longitud fija, si la tiene. Con ella se lanza la consulta automática.
+  final int? digitos;
+
+  String get corta => this == ce ? 'C.E.' : etiqueta;
+
+  static TipoDocumento desde(String? s) =>
+      values.firstWhere((t) => t.name == s, orElse: () => TipoDocumento.dni);
+}
+
+const estadosCiviles = ['Soltero(a)', 'Casado(a)', 'Viudo(a)', 'Divorciado(a)', 'Conviviente'];
+
 class Cliente {
   const Cliente({
     required this.id,
     required this.nombre,
+    this.tipoDocumento = TipoDocumento.dni,
     this.documento,
     this.email,
     this.telefono,
     this.domicilio,
+    this.ocupacion,
+    this.estadoCivil,
+    this.representante,
     this.notas,
     this.avisosCorreo = true,
   });
 
   final String id;
-  final String nombre;
 
-  /// DNI, NIE o CIF.
+  /// Nombre completo o razón social.
+  final String nombre;
+  final TipoDocumento tipoDocumento;
   final String? documento;
   final String? email;
   final String? telefono;
   final String? domicilio;
+  final String? ocupacion;
+  final String? estadoCivil;
+
+  /// Representante legal, si el cliente es una empresa.
+  final String? representante;
   final String? notas;
   final bool avisosCorreo;
+
+  bool get esEmpresa => tipoDocumento == TipoDocumento.ruc && (documento?.startsWith('20') ?? false);
+
+  /// `DNI N° 45879632`.
+  String? get identificacion => documento == null ? null : '${tipoDocumento.corta} N° $documento';
 
   factory Cliente.fromMap(Map<String, dynamic> m) => Cliente(
         id: m['id'] as String,
         nombre: m['nombre'] as String,
+        tipoDocumento: TipoDocumento.desde(m['tipo_documento'] as String?),
         documento: _texto(m['documento']),
         email: _texto(m['email']),
         telefono: _texto(m['telefono']),
         domicilio: _texto(m['domicilio']),
+        ocupacion: _texto(m['ocupacion']),
+        estadoCivil: _texto(m['estado_civil']),
+        representante: _texto(m['representante']),
         notas: _texto(m['notas']),
         avisosCorreo: m['avisos_correo'] as bool? ?? true,
       );
@@ -105,10 +160,14 @@ class Cliente {
   Map<String, dynamic> toMap() => {
         'id': id,
         'nombre': nombre,
+        'tipo_documento': tipoDocumento.name,
         'documento': documento,
         'email': email,
         'telefono': telefono,
         'domicilio': domicilio,
+        'ocupacion': ocupacion,
+        'estado_civil': estadoCivil,
+        'representante': representante,
         'notas': notas,
         'avisos_correo': avisosCorreo,
       };
@@ -129,12 +188,15 @@ enum EstadoExpediente {
 
 const materias = [
   'Civil',
-  'Penal',
-  'Laboral',
-  'Contencioso-administrativo',
   'Familia',
-  'Mercantil',
-  'Extrajudicial',
+  'Laboral',
+  'Penal',
+  'Contencioso administrativo',
+  'Constitucional',
+  'Comercial',
+  'Notarial',
+  'Conciliación',
+  'Administrativo',
 ];
 
 class Expediente {
@@ -148,6 +210,7 @@ class Expediente {
     this.estado = EstadoExpediente.abierto,
     this.autos,
     this.organo,
+    this.especialista,
     this.procedimiento,
     this.contraparte,
     this.responsableId,
@@ -157,7 +220,7 @@ class Expediente {
 
   final String id;
 
-  /// Referencia interna del despacho, p. ej. `2026/014`.
+  /// Referencia interna del estudio, p. ej. `2026-014`.
   final String referencia;
   final String titulo;
   final String clienteId;
@@ -165,9 +228,14 @@ class Expediente {
   final DateTime apertura;
   final EstadoExpediente estado;
 
-  /// Número de procedimiento en el juzgado.
+  /// Número de expediente judicial, p. ej. `00412-2026-0-1801-JR-CI-05`.
   final String? autos;
+
+  /// Juzgado, sala, notaría, centro de conciliación o entidad.
   final String? organo;
+  final String? especialista;
+
+  /// Proceso o vía procedimental.
   final String? procedimiento;
   final String? contraparte;
   final String? responsableId;
@@ -186,6 +254,7 @@ class Expediente {
         estado: EstadoExpediente.desde(m['estado'] as String?),
         autos: _texto(m['autos']),
         organo: _texto(m['organo']),
+        especialista: _texto(m['especialista']),
         procedimiento: _texto(m['procedimiento']),
         contraparte: _texto(m['contraparte']),
         responsableId: m['responsable_id'] as String?,
@@ -203,6 +272,7 @@ class Expediente {
         'estado': estado.name,
         'autos': autos,
         'organo': organo,
+        'especialista': especialista,
         'procedimiento': procedimiento,
         'contraparte': contraparte,
         'responsable_id': responsableId,
@@ -218,7 +288,7 @@ class Expediente {
 
 enum TipoPlazo {
   vencimiento('Vencimiento'),
-  vista('Vista / juicio'),
+  audiencia('Audiencia'),
   reunion('Reunión'),
   tarea('Tarea');
 
@@ -378,12 +448,20 @@ class Escrito {
     this.expedienteId,
     this.plantillaId,
     this.datos = const {},
+    this.delta,
+    this.membreteId,
     this.autorId,
   });
 
   final String id;
   final String titulo;
+
+  /// Texto plano, para buscar y copiar.
   final String contenido;
+
+  /// Documento con formato (operaciones Delta del editor).
+  final List<dynamic>? delta;
+  final String? membreteId;
   final DateTime creado;
   final String? expedienteId;
   final String? plantillaId;
@@ -398,6 +476,8 @@ class Escrito {
         expedienteId: m['expediente_id'] as String?,
         plantillaId: m['plantilla_id'] as String?,
         datos: (m['datos'] as Map?)?.map((k, v) => MapEntry('$k', '$v')) ?? const {},
+        delta: m['delta'] as List<dynamic>?,
+        membreteId: m['membrete_id'] as String?,
         autorId: m['autor_id'] as String?,
       );
 
@@ -408,6 +488,8 @@ class Escrito {
         'expediente_id': expedienteId,
         'plantilla_id': plantillaId,
         'datos': datos,
+        'delta': delta,
+        'membrete_id': membreteId,
         'autor_id': autorId,
       };
 }
@@ -482,46 +564,116 @@ class Notificacion {
       );
 }
 
+/// Modelo de hoja con membrete o marca de agua, subido como Word en blanco.
+class Membrete {
+  const Membrete({
+    required this.id,
+    required this.nombre,
+    required this.archivo,
+    this.descripcion,
+    this.creado,
+  });
+
+  final String id;
+  final String nombre;
+
+  /// Ruta en el almacenamiento (o el propio .docx en base64 en la demo).
+  final String archivo;
+  final String? descripcion;
+  final DateTime? creado;
+
+  factory Membrete.fromMap(Map<String, dynamic> m) => Membrete(
+        id: m['id'] as String,
+        nombre: m['nombre'] as String,
+        archivo: m['archivo'] as String,
+        descripcion: _texto(m['descripcion']),
+        creado: _fechaOpt(m['creado']),
+      );
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'nombre': nombre,
+        'archivo': archivo,
+        'descripcion': descripcion,
+        if (creado != null) 'creado': creado!.toUtc().toIso8601String(),
+      };
+}
+
+/// Fuentes que ofrece el editor. Se dibujan con las dos familias incluidas:
+/// las de palo seco con Public Sans y las romanas con Source Serif.
+const fuentesDocumento = ['Arial', 'Calibri', 'Times New Roman', 'Bookman Old Style', 'Cambria', 'Garamond'];
+
+bool fuenteConSerifa(String? f) => switch (f) {
+      'Times New Roman' || 'Bookman Old Style' || 'Cambria' || 'Garamond' => true,
+      _ => false,
+    };
+
 class Ajustes {
   const Ajustes({
-    this.despacho = 'Mi despacho',
-    this.ciudad = '',
-    this.agostoInhabil = true,
-    this.navidadInhabil = true,
+    this.despacho = 'Mi estudio',
+    this.ciudad = 'Lima',
+    this.domicilioProcesal = '',
+    this.diaDelJuez = true,
     this.festivos = const [],
     this.avisoDias = 3,
     this.resumenSemanal = true,
+    this.fuente = 'Arial',
+    this.tamano = 12,
+    this.membreteId,
   });
 
+  /// Nombre del estudio jurídico.
   final String despacho;
   final String ciudad;
-  final bool agostoInhabil;
-  final bool navidadInhabil;
+
+  /// Domicilio procesal que se señala en los apersonamientos.
+  final String domicilioProcesal;
+
+  /// 4 de agosto inhábil.
+  final bool diaDelJuez;
   final List<DateTime> festivos;
   final int avisoDias;
 
   /// Correo los lunes con la agenda de la semana a cada abogado.
   final bool resumenSemanal;
 
+  /// Fuente y tamaño (pt) con que se abren los escritos.
+  final String fuente;
+  final double tamano;
+
+  /// Membrete que se propone por defecto.
+  final String? membreteId;
+
   factory Ajustes.fromMap(Map<String, dynamic> m) => Ajustes(
-        despacho: m['despacho'] as String? ?? 'Mi despacho',
-        ciudad: m['ciudad'] as String? ?? '',
-        agostoInhabil: m['agosto_inhabil'] as bool? ?? true,
-        navidadInhabil: m['navidad_inhabil'] as bool? ?? true,
+        despacho: m['despacho'] as String? ?? 'Mi estudio',
+        ciudad: m['ciudad'] as String? ?? 'Lima',
+        domicilioProcesal: m['domicilio_procesal'] as String? ?? '',
+        diaDelJuez: m['dia_del_juez'] as bool? ?? true,
         festivos: [
           for (final f in (m['festivos'] as List?) ?? const []) DateTime.parse('$f'),
         ],
         avisoDias: m['aviso_dias'] as int? ?? 3,
         resumenSemanal: m['resumen_semanal'] as bool? ?? true,
+        fuente: m['fuente'] as String? ?? 'Arial',
+        tamano: (m['tamano'] as num?)?.toDouble() ?? 12,
+        membreteId: m['membrete_id'] as String?,
       );
 
   Map<String, dynamic> toMap() => {
         'despacho': despacho,
         'ciudad': ciudad,
-        'agosto_inhabil': agostoInhabil,
-        'navidad_inhabil': navidadInhabil,
+        'domicilio_procesal': domicilioProcesal,
+        'dia_del_juez': diaDelJuez,
         'festivos': [for (final f in festivos) f.toIso8601String().substring(0, 10)],
         'aviso_dias': avisoDias,
         'resumen_semanal': resumenSemanal,
+        'fuente': fuente,
+        'tamano': tamano,
+        'membrete_id': membreteId,
       };
+
+  Ajustes copyWith({String? membreteId, bool quitarMembrete = false}) => Ajustes.fromMap({
+        ...toMap(),
+        'membrete_id': quitarMembrete ? null : membreteId ?? this.membreteId,
+      });
 }

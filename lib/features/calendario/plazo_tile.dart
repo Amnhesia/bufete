@@ -13,7 +13,7 @@ Color colorTipo(BuildContext context, TipoPlazo tipo) {
   final t = Tonos.of(context);
   return switch (tipo) {
     TipoPlazo.vencimiento => Theme.of(context).colorScheme.primary,
-    TipoPlazo.vista => const Color(0xFF2F5D8A),
+    TipoPlazo.audiencia => const Color(0xFF2F5D8A),
     TipoPlazo.reunion => t.ok,
     TipoPlazo.tarea => t.tenue,
   };

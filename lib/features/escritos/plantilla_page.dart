@@ -153,14 +153,20 @@ class _EditorState extends ConsumerState<_Editor> {
       Seccion(
         titulo: 'Cómo funciona',
         child: DefaultTextStyle.merge(
-          style: TextStyle(fontSize: 13, color: t.tenue, height: 1.5),
+          style: TextStyle(fontSize: 13, color: t.tenue, height: 1.55),
           child: const Text(
             'Cada {{dato}} se convierte en un campo del formulario al redactar. '
-            'Añade un tipo tras dos puntos para dar formato:\n'
-            '{{fecha_vista:fecha}} → 12 de marzo de 2027\n'
-            '{{importe:moneda}} → 3.250,00 €\n'
-            '{{dias:numero}}, {{hechos:parrafo}}\n'
-            'Los datos con punto se rellenan solos desde el expediente.',
+            'Los datos con punto se rellenan solos desde el expediente.\n\n'
+            'Tipo tras dos puntos:\n'
+            '{{fecha_audiencia:fecha}} → 12 de marzo de 2027\n'
+            '{{monto:moneda}} → 3,250.00\n'
+            '{{monto_letras:letras}} → TRES MIL DOSCIENTOS CINCUENTA Y 00/100 SOLES\n'
+            '{{vendedor_dni:dni}} → consulta RENIEC y rellena {{vendedor_nombre}}\n'
+            '{{empresa_ruc:ruc}} → consulta SUNAT y rellena {{empresa_razon_social}} y {{empresa_domicilio}}\n'
+            '{{dias:numero}}, {{hechos:parrafo}}\n\n'
+            'Formato al inicio de línea:\n'
+            '>> derecha (sumilla)   ^^ centrado   << izquierda   - viñeta\n'
+            'Dentro del texto: **negrita** y ++subrayado++.',
           ),
         ),
       ),

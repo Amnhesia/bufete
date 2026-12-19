@@ -89,7 +89,7 @@ class _HorasPageState extends ConsumerState<HorasPage> {
               initialValue: _usuario,
               decoration: const InputDecoration(),
               items: [
-                const DropdownMenuItem(value: null, child: Text('Todo el despacho')),
+                const DropdownMenuItem(value: null, child: Text('Todo el estudio')),
                 for (final u in usuarios) DropdownMenuItem(value: u.id, child: Text(u.nombre)),
               ],
               onChanged: (v) => setState(() => _usuario = v),

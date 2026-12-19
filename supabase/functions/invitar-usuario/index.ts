@@ -1,4 +1,4 @@
-// Alta de un compañero del despacho. Solo administradores.
+// Alta de un compañero del estudio. Solo administradores.
 import { admin, cors, json, quienLlama } from "../_shared/comun.ts";
 
 const ROLES = ["admin", "abogado", "asistente"];

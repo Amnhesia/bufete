@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/plantillas.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
 import '../../widgets/campo_fecha.dart';
@@ -26,13 +27,13 @@ String siguienteReferencia(Iterable<Expediente> existentes, [DateTime? hoy]) {
   final anio = (hoy ?? DateTime.now()).year;
   var max = 0;
   for (final e in existentes) {
-    final partes = e.referencia.split('/');
+    final partes = e.referencia.split(RegExp('[-/]'));
     if (partes.length == 2 && partes[0] == '$anio') {
       final n = int.tryParse(partes[1]) ?? 0;
       if (n > max) max = n;
     }
   }
-  return '$anio/${(max + 1).toString().padLeft(3, '0')}';
+  return '$anio-${(max + 1).toString().padLeft(3, '0')}';
 }
 
 class _ExpedienteForm extends ConsumerStatefulWidget {
@@ -52,10 +53,10 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
   late final _titulo = TextEditingController(text: e?.titulo);
   late final _autos = TextEditingController(text: e?.autos);
   late final _organo = TextEditingController(text: e?.organo);
+  late final _especialista = TextEditingController(text: e?.especialista);
   late final _procedimiento = TextEditingController(text: e?.procedimiento);
   late final _contraparte = TextEditingController(text: e?.contraparte);
-  late final _honorarios = TextEditingController(
-      text: e?.honorarios?.toStringAsFixed(2).replaceAll('.00', '').replaceAll('.', ','));
+  late final _honorarios = TextEditingController(text: e?.honorarios?.toStringAsFixed(2).replaceAll('.00', ''));
   late final _notas = TextEditingController(text: e?.notas);
   late String? _clienteId = e?.clienteId ?? widget.clienteId;
   late String _materia = e?.materia ?? materias.first;
@@ -77,7 +78,7 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
   @override
   void dispose() {
     for (final c in [
-      _referencia, _titulo, _autos, _organo, _procedimiento, _contraparte, _honorarios, _notas,
+      _referencia, _titulo, _autos, _organo, _especialista, _procedimiento, _contraparte, _honorarios, _notas,
     ]) {
       c.dispose();
     }
@@ -100,10 +101,11 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
         estado: _estado,
         autos: _autos.text.trim(),
         organo: _organo.text.trim(),
+        especialista: _especialista.text.trim(),
         procedimiento: _procedimiento.text.trim(),
         contraparte: _contraparte.text.trim(),
         responsableId: _responsable,
-        honorarios: double.tryParse(_honorarios.text.replaceAll('.', '').replaceAll(',', '.')),
+        honorarios: leerNumero(_honorarios.text)?.toDouble(),
         notas: _notas.text.trim(),
       ));
     });
@@ -158,7 +160,7 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
               controller: _titulo,
               autofocus: e == null,
               decoration: const InputDecoration(
-                  labelText: 'Asunto', hintText: 'p. ej. Reclamación de cantidad frente a…'),
+                  labelText: 'Materia o pretensión', hintText: 'p. ej. Obligación de dar suma de dinero'),
               validator: obligatorio,
             ),
             const SizedBox(height: 14),
@@ -200,17 +202,25 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
             const SizedBox(height: 22),
             Rejilla(children: [
               TextFormField(
+                  controller: _autos,
+                  decoration: const InputDecoration(
+                      labelText: 'N° de expediente', hintText: '00412-2026-0-1801-JR-CI-05')),
+              TextFormField(
                   controller: _procedimiento,
                   decoration: const InputDecoration(
-                      labelText: 'Procedimiento', hintText: 'Juicio verbal, despido…')),
-              TextFormField(
-                  controller: _autos,
-                  decoration: const InputDecoration(labelText: 'N.º de autos', hintText: '123/2026')),
+                      labelText: 'Proceso / vía', hintText: 'Proceso abreviado, sumarísimo…')),
             ]),
             const SizedBox(height: 14),
-            TextFormField(
-                controller: _organo,
-                decoration: const InputDecoration(labelText: 'Órgano judicial')),
+            Rejilla(children: [
+              TextFormField(
+                  controller: _organo,
+                  decoration: const InputDecoration(
+                      labelText: 'Juzgado o entidad',
+                      hintText: 'Juzgado, sala, fiscalía, notaría o centro de conciliación')),
+              TextFormField(
+                  controller: _especialista,
+                  decoration: const InputDecoration(labelText: 'Especialista legal')),
+            ]),
             const SizedBox(height: 22),
             Rejilla(columnas: 3, children: [
               DropdownButtonFormField<String>(
@@ -231,7 +241,7 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
                 controller: _honorarios,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.,]'))],
-                decoration: const InputDecoration(labelText: 'Honorarios pactados', suffixText: '€'),
+                decoration: const InputDecoration(labelText: 'Honorarios pactados', prefixText: 'S/ '),
               ),
             ]),
             const SizedBox(height: 14),

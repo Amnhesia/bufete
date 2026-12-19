@@ -31,5 +31,5 @@ $$;
 
 revoke execute on function public.lanzar_recordatorios() from public, anon, authenticated;
 
--- 05:30 UTC: las 6:30 en invierno y las 7:30 en verano en la península.
-select cron.schedule('recordatorios-diarios', '30 5 * * *', 'select public.lanzar_recordatorios()');
+-- 11:45 UTC = 6:45 en Lima (UTC−5 todo el año, sin horario de verano).
+select cron.schedule('recordatorios-diarios', '45 11 * * *', 'select public.lanzar_recordatorios()');

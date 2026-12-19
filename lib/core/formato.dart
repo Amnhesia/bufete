@@ -4,13 +4,14 @@ final _fecha = DateFormat('d MMM y', 'es');
 final _fechaLarga = DateFormat("EEEE, d 'de' MMMM 'de' y", 'es');
 final _fechaCorta = DateFormat('dd/MM/yyyy', 'es');
 final _hora = DateFormat('HH:mm', 'es');
-final _moneda = NumberFormat.currency(locale: 'es', symbol: '€');
+final _miles = NumberFormat('#,##0.00', 'en_US');
 
 String fecha(DateTime d) => _fecha.format(d);
 String fechaCorta(DateTime d) => _fechaCorta.format(d);
 String fechaLarga(DateTime d) => _fechaLarga.format(d);
 String hora(DateTime d) => _hora.format(d);
-String moneda(num v) => _moneda.format(v);
+/// Soles con el formato habitual en Perú: S/ 1,250.00
+String moneda(num v) => 'S/ ${_miles.format(v)}';
 
 String duracion(int minutos) {
   final h = minutos ~/ 60;

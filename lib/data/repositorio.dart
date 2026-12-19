@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../core/consulta.dart';
 import 'modelos.dart';
 
 class ErrorDatos implements Exception {
@@ -21,6 +22,7 @@ abstract final class T {
   static const escritos = 'escritos';
   static const horas = 'horas';
   static const notificaciones = 'notificaciones';
+  static const membretes = 'membretes';
 }
 
 /// Acceso a datos común a Supabase y al modo demostración. Las
@@ -52,6 +54,14 @@ abstract class Repositorio {
 
   Future<Ajustes> ajustes();
   Future<void> guardarAjustes(Ajustes ajustes);
+
+  /// Nombres por DNI y razón social y domicilio fiscal por RUC.
+  Future<Identidad> consultarDocumento(TipoDocumento tipo, String numero);
+
+  /// Guarda el Word en blanco que hace de hoja membretada.
+  Future<Membrete> subirMembrete({required String nombre, String? descripcion, required Uint8List docx});
+  Future<Uint8List> descargarMembrete(Membrete m);
+  Future<void> eliminarMembrete(Membrete m);
 
   String nuevoId();
 
@@ -109,6 +119,9 @@ abstract class Repositorio {
         ..sort((a, b) => b.fecha.compareTo(a.fecha));
   Future<void> guardarHoras(RegistroHoras h) => escribir(T.horas, h.toMap());
   Future<void> eliminarHoras(String id) => borrar(T.horas, id);
+
+  Future<List<Membrete>> membretes() async =>
+      (await _lista(T.membretes, Membrete.fromMap))..sort((a, b) => a.nombre.compareTo(b.nombre));
 
   Future<List<Notificacion>> notificaciones({String? expedienteId}) async =>
       (await _lista(T.notificaciones, Notificacion.fromMap,

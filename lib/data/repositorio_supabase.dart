@@ -1,19 +1,22 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/consulta.dart';
 import 'modelos.dart';
 import 'repositorio.dart';
 
 class RepositorioSupabase extends Repositorio {
-  RepositorioSupabase(this._db) {
+  RepositorioSupabase(this._db, this._prefs) {
     _sub = _db.auth.onAuthStateChange.listen((e) => _cargarPerfil(e.session?.user));
     _cargarPerfil(_db.auth.currentUser);
   }
 
   final SupabaseClient _db;
+  final SharedPreferences _prefs;
   final _sesion = ValueNotifier<Usuario?>(null);
   late final StreamSubscription<AuthState> _sub;
   static const _uuid = Uuid();
@@ -93,9 +96,9 @@ class RepositorioSupabase extends Repositorio {
         _ => e.message,
       };
 
-  Future<void> _funcion(String nombre, Map<String, dynamic> cuerpo) async {
+  Future<dynamic> _funcion(String nombre, Map<String, dynamic> cuerpo) async {
     try {
-      await _db.functions.invoke(nombre, body: cuerpo);
+      return (await _db.functions.invoke(nombre, body: cuerpo)).data;
     } on FunctionException catch (e) {
       final detalle = e.details;
       throw ErrorDatos(detalle is Map && detalle['error'] != null
@@ -131,6 +134,50 @@ class RepositorioSupabase extends Repositorio {
   @override
   Future<void> guardarAjustes(Ajustes a) async {
     await _db.from('ajustes').upsert({'id': 1, ...a.toMap()});
+  }
+
+  /// Si en este navegador hay una conexión propia, se usa; si no, la función
+  /// del servidor, que guarda el token como secreto.
+  @override
+  Future<Identidad> consultarDocumento(TipoDocumento tipo, String numero) async {
+    final local = ConfigConsulta.leer(_prefs);
+    if (local.configurada) return local.consultar(tipo, numero);
+    try {
+      final r = await _funcion('consulta-documento', {'tipo': tipo.name, 'numero': numero});
+      return interpretarRespuesta(tipo, numero, r);
+    } on ErrorDatos catch (e) {
+      throw ErrorConsulta(e.mensaje);
+    }
+  }
+
+  static const _cubo = 'membretes';
+
+  @override
+  Future<Membrete> subirMembrete({required String nombre, String? descripcion, required Uint8List docx}) async {
+    final id = nuevoId();
+    final ruta = '$id.docx';
+    try {
+      await _db.storage.from(_cubo).uploadBinary(ruta, docx,
+          fileOptions: const FileOptions(
+              contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
+    } on StorageException catch (e) {
+      throw ErrorDatos(e.message);
+    }
+    return Membrete.fromMap(await escribir(T.membretes, {
+      'id': id,
+      'nombre': nombre,
+      'descripcion': descripcion,
+      'archivo': ruta,
+    }));
+  }
+
+  @override
+  Future<Uint8List> descargarMembrete(Membrete m) => _db.storage.from(_cubo).download(m.archivo);
+
+  @override
+  Future<void> eliminarMembrete(Membrete m) async {
+    await borrar(T.membretes, m.id);
+    await _db.storage.from(_cubo).remove([m.archivo]);
   }
 
   @override

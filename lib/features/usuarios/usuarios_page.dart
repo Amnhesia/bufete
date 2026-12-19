@@ -16,7 +16,7 @@ class UsuariosPage extends ConsumerWidget {
 
     return Pagina(ancho: 1000, children: [
       Cabecera('Usuarios',
-          subtitulo: 'Quién tiene acceso al despacho y con qué permisos.',
+          subtitulo: 'Quién tiene acceso al estudio y con qué permisos.',
           acciones: [
             FilledButton.icon(
               onPressed: () => showDialog<void>(context: context, builder: (_) => const _Invitar()),

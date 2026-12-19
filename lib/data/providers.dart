@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/dias_habiles.dart';
 import 'modelos.dart';
@@ -6,6 +7,8 @@ import 'repositorio.dart';
 
 /// Se sobrescribe en `main` con la implementación que toque.
 final repoProvider = Provider<Repositorio>((ref) => throw UnimplementedError());
+
+final prefsProvider = Provider<SharedPreferences>((ref) => throw UnimplementedError());
 
 final usuarioProvider = Provider<Usuario?>((ref) {
   final repo = ref.watch(repoProvider);
@@ -22,6 +25,7 @@ final plazosProvider = FutureProvider((ref) => ref.watch(repoProvider).plazos())
 final plantillasProvider = FutureProvider((ref) => ref.watch(repoProvider).plantillas());
 final horasProvider = FutureProvider((ref) => ref.watch(repoProvider).horas());
 final ajustesProvider = FutureProvider((ref) => ref.watch(repoProvider).ajustes());
+final membretesProvider = FutureProvider((ref) => ref.watch(repoProvider).membretes());
 final actividadProvider = FutureProvider((ref) => ref.watch(repoProvider).actuacionesRecientes());
 
 final actuacionesProvider = FutureProvider.family<List<Actuacion>, String>(
@@ -46,8 +50,7 @@ final expedientesPorIdProvider = Provider<Map<String, Expediente>>((ref) => {
 final calendarioProcesalProvider = Provider<CalendarioProcesal>((ref) {
   final a = ref.watch(ajustesProvider).value ?? const Ajustes();
   return CalendarioProcesal(
-    agostoInhabil: a.agostoInhabil,
-    navidadInhabil: a.navidadInhabil,
+    diaDelJuez: a.diaDelJuez,
     festivos: a.festivos.toSet(),
   );
 });

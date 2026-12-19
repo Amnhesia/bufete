@@ -33,10 +33,13 @@ class ClientePage extends ConsumerWidget {
     final ficha = Seccion(
       titulo: 'Datos',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Dato('Documento', c.documento),
+        Dato('Documento', c.identificacion),
+        if (c.representante != null) Dato('Representante legal', c.representante),
+        if (c.ocupacion != null) Dato('Ocupación', c.ocupacion),
+        if (c.estadoCivil != null) Dato('Estado civil', c.estadoCivil),
+        Dato(c.tipoDocumento == TipoDocumento.ruc ? 'Domicilio fiscal' : 'Domicilio', c.domicilio),
         Dato('Correo', c.email),
         Dato('Teléfono', c.telefono),
-        Dato('Domicilio', c.domicilio),
         Dato('Avisos por correo', c.avisosCorreo ? 'Sí' : 'No'),
         if (c.notas != null) Dato('Notas', c.notas),
       ]),
