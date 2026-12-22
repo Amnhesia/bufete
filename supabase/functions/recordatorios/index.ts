@@ -210,7 +210,10 @@ Deno.serve(async (req) => {
     for (const { persona, lineas, cej } of porPersona.values()) {
       const partes = [];
       if (lineas.length) partes.push(`Esto es lo que tienes esta semana:\n\n${lineas.join("\n")}`);
-      if (cej.length) partes.push(`Por revisar en el CEJ:\n\n${cej.join("\n")}`);
+      if (cej.length) {
+        const enlace = APP ? `\n\nSeguimiento del CEJ: ${APP.replace(/\/+$/, "")}/cej` : "";
+        partes.push(`Por revisar en el CEJ:\n\n${cej.join("\n")}${enlace}`);
+      }
       const asunto = [
         lineas.length ? `${lineas.length} ${lineas.length === 1 ? "plazo" : "plazos"}` : "",
         cej.length ? `${cej.length} por revisar en el CEJ` : "",

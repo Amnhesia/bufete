@@ -8,6 +8,7 @@ import 'features/ajustes/ajustes_page.dart';
 import 'features/auth/login_page.dart';
 import 'features/calendario/calendario_page.dart';
 import 'features/caso/caso_page.dart';
+import 'features/cej/cej_page.dart';
 import 'features/clientes/cliente_page.dart';
 import 'features/clientes/clientes_page.dart';
 import 'features/escritos/escritos_page.dart';
@@ -76,6 +77,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             ],
           ),
           GoRoute(path: '/calendario', pageBuilder: (_, _) => sin(const CalendarioPage())),
+          GoRoute(path: '/cej', pageBuilder: (_, _) => sin(const CejPage())),
           GoRoute(
             path: '/escritos',
             pageBuilder: (_, _) => sin(const EscritosPage()),

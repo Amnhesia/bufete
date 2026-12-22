@@ -6,9 +6,9 @@ import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
+import '../../data/seguimiento_cej.dart';
 import '../../widgets/comunes.dart';
 import '../calendario/plazo_tile.dart';
-import '../expedientes/cej_panel.dart' show diasSinRevisarCej, tocaRevisarCej;
 
 final _soloMiosProvider = NotifierProvider<_SoloMios, bool>(_SoloMios.new);
 
@@ -254,16 +254,17 @@ class _RevisionCej extends ConsumerWidget {
     final cada = ref.watch(ajustesProvider).value?.cejDias ?? 7;
     final yo = ref.watch(usuarioProvider);
     final soloMios = ref.watch(_soloMiosProvider);
-    final pendientes = (ref.watch(expedientesProvider).value ?? const <Expediente>[])
-        .where((e) => tocaRevisarCej(e, cada) && (!soloMios || e.responsableId == yo?.id))
-        .toList()
-      // Primero los nunca revisados, luego los más antiguos.
-      ..sort((a, b) => (diasSinRevisarCej(b) ?? 1 << 30).compareTo(diasSinRevisarCej(a) ?? 1 << 30));
+    final pendientes = repartirCej(
+      (ref.watch(expedientesProvider).value ?? const <Expediente>[])
+          .where((e) => !soloMios || e.responsableId == yo?.id),
+      cada,
+    ).pendientes;
     if (pendientes.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 20),
       child: Seccion(
         titulo: 'Revisar en el CEJ (${pendientes.length})',
+        accion: TextButton(onPressed: () => context.go('/cej'), child: const Text('Ver todos')),
         relleno: false,
         child: Column(children: [
           for (final e in pendientes.take(6))
@@ -273,10 +274,7 @@ class _RevisionCej extends ConsumerWidget {
               subtitle: Text(
                 [
                   e.autos ?? e.referencia,
-                  switch (diasSinRevisarCej(e)) {
-                    null => 'nunca revisado',
-                    final d => 'hace $d días',
-                  },
+                  e.cejRevisado == null ? 'nunca revisado' : 'revisado ${revisionCej(e)}',
                 ].join(' · '),
                 style: TextStyle(color: t.tenue),
               ),

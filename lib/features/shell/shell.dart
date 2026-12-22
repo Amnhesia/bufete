@@ -7,6 +7,7 @@ import '../../app.dart';
 import '../../core/config.dart';
 import '../../core/tema.dart';
 import '../../data/providers.dart';
+import '../../data/seguimiento_cej.dart';
 import '../../widgets/comunes.dart';
 import '../calendario/plazo_form.dart';
 import '../clientes/cliente_form.dart';
@@ -25,6 +26,7 @@ const _destinos = [
   _Destino('/', 'Inicio', Icons.space_dashboard_outlined),
   _Destino('/expedientes', 'Expedientes', Icons.folder_outlined),
   _Destino('/calendario', 'Agenda y plazos', Icons.event_outlined),
+  _Destino('/cej', 'Seguimiento CEJ', Icons.gavel_outlined),
   _Destino('/clientes', 'Clientes', Icons.people_outline),
   _Destino('/escritos', 'Escritos', Icons.description_outlined),
   _Destino('/horas', 'Horas', Icons.schedule_outlined),
@@ -87,6 +89,9 @@ class _Lateral extends ConsumerWidget {
     final despacho = ref.watch(ajustesProvider.select((a) => a.value?.despacho)) ?? '';
     final plazosHoy = ref.watch(plazosProvider.select((p) =>
         p.value?.where((x) => !x.completado && x.vencido()).length ?? 0));
+    final cada = ref.watch(ajustesProvider.select((a) => a.value?.cejDias ?? 7));
+    final porRevisar = ref.watch(expedientesProvider.select((x) =>
+        x.value?.where((e) => tocaRevisarCej(e, cada)).length ?? 0));
 
     return Material(
       color: t.barra,
@@ -132,7 +137,13 @@ class _Lateral extends ConsumerWidget {
                       _ItemLateral(
                         destino: d,
                         activo: _activo(d.ruta),
-                        contador: d.ruta == '/calendario' ? plazosHoy : 0,
+                        contador: switch (d.ruta) {
+                          '/calendario' => plazosHoy,
+                          '/cej' => porRevisar,
+                          _ => 0,
+                        },
+                        // Lo vencido, en rojo; lo que solo toca revisar, en ámbar.
+                        colorContador: d.ruta == '/cej' ? const Color(0xFFA86400) : const Color(0xFFB3261E),
                       ),
                 ],
               ),
@@ -172,11 +183,17 @@ class _Lateral extends ConsumerWidget {
 }
 
 class _ItemLateral extends StatelessWidget {
-  const _ItemLateral({required this.destino, required this.activo, required this.contador});
+  const _ItemLateral({
+    required this.destino,
+    required this.activo,
+    required this.contador,
+    required this.colorContador,
+  });
 
   final _Destino destino;
   final bool activo;
   final int contador;
+  final Color colorContador;
 
   @override
   Widget build(BuildContext context) {
@@ -212,8 +229,7 @@ class _ItemLateral extends StatelessWidget {
               if (contador > 0)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                  decoration: BoxDecoration(
-                      color: const Color(0xFFB3261E), borderRadius: BorderRadius.circular(8)),
+                  decoration: BoxDecoration(color: colorContador, borderRadius: BorderRadius.circular(8)),
                   child: Text('$contador',
                       style: const TextStyle(
                           color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),

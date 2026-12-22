@@ -8,27 +8,31 @@ import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
+import '../../data/seguimiento_cej.dart';
 import '../../widgets/comunes.dart';
 import '../calendario/plazo_form.dart';
 
-/// Días desde la última revisión en el CEJ (null si nunca se revisó).
-int? diasSinRevisarCej(Expediente e, [DateTime? hoy]) {
-  final r = e.cejRevisado;
-  if (r == null) return null;
-  return soloDia(hoy ?? DateTime.now()).difference(soloDia(r.toLocal())).inDays;
+// Se refresca a través del contenedor: la fila que lanzó la acción puede
+// haber desaparecido (pasa de «por revisar» a «al día»).
+void _refrescar(ProviderContainer c, String expedienteId) {
+  c.invalidate(expedientesProvider);
+  c.invalidate(actuacionesProvider(expedienteId));
+  c.invalidate(actividadProvider);
 }
 
-/// Expediente judicial en trámite que toca revisar en el CEJ.
-bool tocaRevisarCej(Expediente e, int cada, [DateTime? hoy]) {
-  if (cada <= 0 || !e.activo || NumeroCej.leer(e.autos) == null) return false;
-  final dias = diasSinRevisarCej(e, hoy);
-  return dias == null || dias >= cada;
-}
+/// Abre el diálogo para pegar el detalle copiado del CEJ.
+Future<void> pegarMovimientosCej(BuildContext context, Expediente e) =>
+    showDialog<void>(context: context, builder: (_) => _PegarCej(e));
 
-void _refrescar(WidgetRef ref, String expedienteId) {
-  ref.invalidate(expedientesProvider);
-  ref.invalidate(actuacionesProvider(expedienteId));
-  ref.invalidate(actividadProvider);
+/// Anota una revisión sin movimientos nuevos.
+Future<void> anotarRevisionCej(BuildContext context, WidgetRef ref, Expediente e) async {
+  final contenedor = ProviderScope.containerOf(context, listen: false);
+  final ok = await intentar(
+    context,
+    () => ref.read(repoProvider).registrarRevisionCej(e, autorId: ref.read(usuarioProvider)?.id),
+    hecho: 'Revisión anotada: ${e.referencia}',
+  );
+  if (ok) _refrescar(contenedor, e.id);
 }
 
 /// Recuadro del CEJ en el historial de un expediente judicial.
@@ -38,28 +42,14 @@ class PanelCej extends ConsumerWidget {
   final Expediente e;
   final NumeroCej numero;
 
-  Future<void> _sinNovedades(BuildContext context, WidgetRef ref) async {
-    await intentar(
-      context,
-      () => ref.read(repoProvider).registrarRevisionCej(e, autorId: ref.read(usuarioProvider)?.id),
-      hecho: 'Revisión anotada',
-    );
-    _refrescar(ref, e.id);
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = Tonos.of(context);
     final cada = ref.watch(ajustesProvider).value?.cejDias ?? 7;
-    final dias = diasSinRevisarCej(e);
     final pendiente = tocaRevisarCej(e, cada);
     final revision = e.cejRevisado == null
         ? 'Aún no se ha revisado en el CEJ.'
-        : 'Última revisión: ${switch (dias) {
-            0 => 'hoy',
-            1 => 'ayer',
-            _ => 'hace $dias días',
-          }} (${fechaCorta(e.cejRevisado!.toLocal())}).';
+        : 'Última revisión: ${revisionCej(e)} (${fechaCorta(e.cejRevisado!.toLocal())}).';
 
     return Seccion(
       titulo: 'Consulta de expedientes judiciales (CEJ)',
@@ -88,12 +78,12 @@ class PanelCej extends ConsumerWidget {
             label: const Text('Abrir el CEJ'),
           ),
           FilledButton.icon(
-            onPressed: () => showDialog<void>(context: context, builder: (_) => _PegarCej(e)),
+            onPressed: () => pegarMovimientosCej(context, e),
             icon: const Icon(Icons.content_paste, size: 18),
             label: const Text('Pegar movimientos'),
           ),
           OutlinedButton(
-            onPressed: () => _sinNovedades(context, ref),
+            onPressed: () => anotarRevisionCej(context, ref, e),
             child: const Text('Revisado, sin novedades'),
           ),
         ]),
@@ -202,7 +192,7 @@ class _PegarCejState extends ConsumerState<_PegarCej> {
     if (!mounted) return;
     setState(() => _guardando = false);
     if (!ok) return;
-    _refrescar(ref, widget.e.id);
+    _refrescar(ProviderScope.containerOf(context, listen: false), widget.e.id);
     Navigator.pop(context);
     aviso(
         context,
