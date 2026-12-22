@@ -47,6 +47,22 @@ class CalendarioProcesal {
     return d;
   }
 
+  /// Plazo por meses (art. 183 del Código Civil): vence el día del mes final
+  /// que corresponde al inicial, o el último del mes si ese no existe. Si cae
+  /// en inhábil, pasa al siguiente hábil.
+  DateTime vencimientoMeses(DateTime desde, int meses) {
+    assert(meses > 0);
+    final d = soloDia(desde);
+    final ultimo = DateTime(d.year, d.month + meses + 1, 0).day;
+    final dia = d.day > ultimo ? ultimo : d.day;
+    return siguienteHabil(DateTime(d.year, d.month + meses, dia));
+  }
+
+  /// El mismo calendario para la administración pública, donde el Día del
+  /// Juez no es inhábil.
+  CalendarioProcesal sinDiaDelJuez() =>
+      diaDelJuez ? CalendarioProcesal(diaDelJuez: false, festivos: festivos) : this;
+
   /// Días hábiles desde [desde] (excluido) hasta [hasta] (incluido).
   int habilesEntre(DateTime desde, DateTime hasta) {
     var d = soloDia(desde);

@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/consulta.dart';
+import 'caso_publico.dart';
 import 'modelos.dart';
 import 'repositorio.dart';
 
@@ -178,6 +180,50 @@ class RepositorioSupabase extends Repositorio {
   Future<void> eliminarMembrete(Membrete m) async {
     await borrar(T.membretes, m.id);
     await _db.storage.from(_cubo).remove([m.archivo]);
+  }
+
+  static const _cuboArchivos = 'expedientes';
+
+  @override
+  Future<void> guardarBytes(String ruta, Uint8List bytes, String tipo) async {
+    try {
+      await _db.storage.from(_cuboArchivos).uploadBinary(ruta, bytes, fileOptions: FileOptions(contentType: tipo));
+    } on StorageException catch (e) {
+      throw ErrorDatos(e.statusCode == '413' ? 'El archivo supera el tamaño permitido.' : e.message);
+    }
+  }
+
+  @override
+  Future<Uint8List> leerBytes(String ruta) async {
+    try {
+      return await _db.storage.from(_cuboArchivos).download(ruta);
+    } on StorageException catch (e) {
+      throw ErrorDatos(e.statusCode == '404' ? 'El archivo ya no está en el servidor.' : e.message);
+    }
+  }
+
+  @override
+  Future<void> borrarBytes(List<String> rutas) async {
+    await _db.storage.from(_cuboArchivos).remove(rutas);
+  }
+
+  /// La función `caso` es pública: valida el token con la clave de servicio y
+  /// devuelve solo lo que el cliente puede ver.
+  @override
+  Future<CasoPublico> consultarCaso(String token) async {
+    final r = await _funcion('caso', {'token': token});
+    if (r is! Map) throw const ErrorDatos('Respuesta inesperada del servidor.');
+    return CasoPublico.fromJson(r.cast<String, dynamic>());
+  }
+
+  @override
+  Future<Uint8List> descargarDocumentoCaso(String token, String archivoId) async {
+    final r = await _funcion('caso', {'token': token, 'archivo': archivoId});
+    final url = r is Map ? r['url'] as String? : null;
+    if (url == null) throw const ErrorDatos('El documento ya no está disponible.');
+    final res = await http.get(Uri.parse(url));
+    if (res.statusCode != 200) throw const ErrorDatos('No se pudo descargar el documento.');
+    return res.bodyBytes;
   }
 
   @override

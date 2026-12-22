@@ -29,6 +29,7 @@ Future<void> main() async {
   }
 
   runApp(ProviderScope(
+    retry: reintento,
     overrides: [repoProvider.overrideWithValue(repo), prefsProvider.overrideWithValue(prefs)],
     child: const BufeteApp(),
   ));

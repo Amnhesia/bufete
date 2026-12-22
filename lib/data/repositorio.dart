@@ -1,6 +1,12 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 
+import '../core/archivos.dart';
+import '../core/cej.dart';
 import '../core/consulta.dart';
+import 'caso_publico.dart';
 import 'modelos.dart';
 
 class ErrorDatos implements Exception {
@@ -23,6 +29,8 @@ abstract final class T {
   static const horas = 'horas';
   static const notificaciones = 'notificaciones';
   static const membretes = 'membretes';
+  static const archivos = 'archivos';
+  static const enlaces = 'enlaces_cliente';
 }
 
 /// Acceso a datos común a Supabase y al modo demostración. Las
@@ -65,6 +73,21 @@ abstract class Repositorio {
 
   String nuevoId();
 
+  /// Guarda, lee y borra el contenido de los archivos de expediente.
+  @protected
+  Future<void> guardarBytes(String ruta, Uint8List bytes, String tipo);
+  @protected
+  Future<Uint8List> leerBytes(String ruta);
+  @protected
+  Future<void> borrarBytes(List<String> rutas);
+
+  /// Datos de solo lectura para el enlace del cliente. Lanza [ErrorDatos] si
+  /// el enlace no existe, se anuló o venció.
+  Future<CasoPublico> consultarCaso(String token);
+
+  /// Contenido de un documento compartido, desde el enlace del cliente.
+  Future<Uint8List> descargarDocumentoCaso(String token, String archivoId);
+
   Future<List<R>> _lista<R>(String tabla, R Function(Map<String, dynamic>) de,
           {String? filtro, Object? valor}) async =>
       (await leer(tabla, filtro: filtro, valor: valor)).map(de).toList();
@@ -84,7 +107,19 @@ abstract class Repositorio {
         ..sort((a, b) => b.referencia.compareTo(a.referencia));
   Future<Expediente> guardarExpediente(Expediente e) async =>
       Expediente.fromMap(await escribir(T.expedientes, e.toMap()));
-  Future<void> eliminarExpediente(String id) => borrar(T.expedientes, id);
+  /// Borra el expediente y, después, el contenido de sus archivos.
+  Future<void> eliminarExpediente(String id) async {
+    final rutas = [for (final a in await archivos(expedienteId: id)) a.ruta];
+    await borrar(T.expedientes, id);
+    if (rutas.isNotEmpty) {
+      try {
+        await borrarBytes(rutas);
+      } catch (e) {
+        // El expediente ya no existe; un archivo huérfano no debe impedirlo.
+        debugPrint('No se pudieron borrar archivos del expediente $id: $e');
+      }
+    }
+  }
 
   Future<List<Plazo>> plazos() async =>
       (await _lista(T.plazos, Plazo.fromMap))..sort((a, b) => a.fecha.compareTo(b.fecha));
@@ -98,6 +133,47 @@ abstract class Repositorio {
       (await _lista(T.actuaciones, Actuacion.fromMap))..sort((a, b) => b.fecha.compareTo(a.fecha));
   Future<void> guardarActuacion(Actuacion a) => escribir(T.actuaciones, a.toMap());
   Future<void> eliminarActuacion(String id) => borrar(T.actuaciones, id);
+
+  /// Anota una revisión del CEJ: añade al historial los movimientos que aún
+  /// no estaban y guarda la fecha y el estado. Devuelve cuántos eran nuevos.
+  Future<int> registrarRevisionCej(
+    Expediente e, {
+    List<MovimientoCej> movimientos = const [],
+    String? estado,
+    String? especialista,
+    String? organo,
+    String? autorId,
+  }) async {
+    final registrados = {for (final a in await actuaciones(e.id)) ?a.clave};
+    var nuevos = 0;
+    // Del más antiguo al más reciente, para que el historial quede en orden.
+    for (final m in movimientos.reversed) {
+      if (!registrados.add(m.clave)) continue;
+      await escribir(
+        T.actuaciones,
+        Actuacion(
+          id: nuevoId(),
+          expedienteId: e.id,
+          fecha: m.fecha,
+          texto: m.texto,
+          autorId: autorId,
+          origen: 'cej',
+          clave: m.clave,
+        ).toMap(),
+      );
+      nuevos++;
+    }
+    // Sobre la versión guardada, no sobre la que tenía la pantalla.
+    final filas = await leer(T.expedientes, filtro: 'id', valor: e.id);
+    if (filas.isEmpty) throw const ErrorDatos('El expediente ya no existe.');
+    await guardarExpediente(Expediente.fromMap(filas.first).copyWith(
+      cejRevisado: DateTime.now(),
+      cejEstado: estado,
+      especialista: especialista,
+      organo: organo,
+    ));
+    return nuevos;
+  }
 
   Future<List<Plantilla>> plantillas() async =>
       (await _lista(T.plantillas, Plantilla.fromMap))..sort((a, b) => a.nombre.compareTo(b.nombre));
@@ -122,6 +198,89 @@ abstract class Repositorio {
 
   Future<List<Membrete>> membretes() async =>
       (await _lista(T.membretes, Membrete.fromMap))..sort((a, b) => a.nombre.compareTo(b.nombre));
+
+  Future<List<Archivo>> archivos({String? expedienteId}) async =>
+      (await _lista(T.archivos, Archivo.fromMap,
+          filtro: expedienteId == null ? null : 'expediente_id', valor: expedienteId))
+        ..sort((a, b) => (b.fecha ?? b.creado).compareTo(a.fecha ?? a.creado));
+
+  /// Sube un archivo al expediente. Si falla el registro, borra lo subido.
+  Future<Archivo> subirArchivo({
+    required String expedienteId,
+    required String nombre,
+    required Uint8List bytes,
+    CategoriaArchivo? categoria,
+    DateTime? fecha,
+    String? notas,
+  }) async {
+    final limpio = nombreLimpio(nombre);
+    final motivo = validarArchivo(limpio, bytes.length);
+    if (motivo != null) throw ErrorDatos(motivo);
+    final id = nuevoId();
+    final ext = extensionDe(limpio);
+    final tipo = tipoMime(limpio)!;
+    final ruta = '$expedienteId/$id.$ext';
+    await guardarBytes(ruta, bytes, tipo);
+    try {
+      return Archivo.fromMap(await escribir(T.archivos, Archivo(
+        id: id,
+        expedienteId: expedienteId,
+        nombre: limpio,
+        tipo: tipo,
+        tamano: bytes.length,
+        ruta: ruta,
+        creado: DateTime.now(),
+        categoria: categoria ?? CategoriaArchivo.segun(limpio),
+        fecha: fecha,
+        notas: notas,
+        subidoPor: usuario?.id,
+      ).toMap()));
+    } catch (_) {
+      await borrarBytes([ruta]).catchError((Object _) {});
+      rethrow;
+    }
+  }
+
+  Future<Archivo> guardarArchivo(Archivo a) async => Archivo.fromMap(await escribir(T.archivos, a.toMap()));
+
+  Future<Uint8List> descargarArchivo(Archivo a) => leerBytes(a.ruta);
+
+  /// Primero el registro (es lo que controla los permisos), luego el contenido.
+  Future<void> eliminarArchivo(Archivo a) async {
+    await borrar(T.archivos, a.id);
+    try {
+      await borrarBytes([a.ruta]);
+    } catch (e) {
+      debugPrint('No se pudo borrar ${a.ruta}: $e');
+    }
+  }
+
+  Future<List<EnlaceCliente>> enlaces(String expedienteId) async =>
+      (await _lista(T.enlaces, EnlaceCliente.fromMap, filtro: 'expediente_id', valor: expedienteId))
+        ..sort((a, b) => b.creado.compareTo(a.creado));
+
+  /// Crea un enlace nuevo y anula los anteriores: solo hay uno en vigor.
+  Future<EnlaceCliente> crearEnlace(String expedienteId, {DateTime? expira}) async {
+    for (final e in await enlaces(expedienteId)) {
+      if (!e.revocado) await revocarEnlace(e);
+    }
+    return EnlaceCliente.fromMap(await escribir(T.enlaces, EnlaceCliente(
+      id: nuevoId(),
+      expedienteId: expedienteId,
+      token: nuevoToken(),
+      creado: DateTime.now(),
+      creadoPor: usuario?.id,
+      expira: expira,
+    ).toMap()));
+  }
+
+  Future<void> revocarEnlace(EnlaceCliente e) => escribir(T.enlaces, {...e.toMap(), 'revocado': true});
+
+  /// 24 bytes aleatorios en base64url: 32 caracteres, imposibles de adivinar.
+  static String nuevoToken() {
+    final r = Random.secure();
+    return base64UrlEncode([for (var i = 0; i < 24; i++) r.nextInt(256)]);
+  }
 
   Future<List<Notificacion>> notificaciones({String? expedienteId}) async =>
       (await _lista(T.notificaciones, Notificacion.fromMap,

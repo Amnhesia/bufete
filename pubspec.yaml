@@ -26,6 +26,7 @@ dependencies:
   flutter_quill: ^11.6.0
   archive: ^4.7.1
   xml: ^7.2.0
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:
@@ -53,3 +54,4 @@ flutter:
           style: italic
   assets:
     - assets/membretes/
+    - assets/ejemplos/

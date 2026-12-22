@@ -5,7 +5,10 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/almacen_local.dart';
 import '../core/consulta.dart';
+import '../core/formato.dart';
+import 'caso_publico.dart';
 import 'modelos.dart';
 import 'plantillas_base.dart';
 import 'repositorio.dart';
@@ -37,6 +40,7 @@ class RepositorioDemo extends Repositorio {
 
   final SharedPreferences _prefs;
   final _tablas = <String, Map<String, Map<String, dynamic>>>{};
+  final _almacen = AlmacenLocal();
   final _sesion = ValueNotifier<Usuario?>(null);
 
   @override
@@ -49,7 +53,10 @@ class RepositorioDemo extends Repositorio {
     _sembrar();
     await _prefs.remove('$_clave.membretes');
     await _prefs.remove('$_clave.ajustes');
+    await _prefs.remove('$_clave.archivos');
     _semilla = null;
+    _semillaArchivos = null;
+    await _almacen.vaciar();
     await _persistir();
   }
 
@@ -84,6 +91,117 @@ class RepositorioDemo extends Repositorio {
   Future<List<Membrete>> membretes() async {
     await _sembrarMembretes();
     return super.membretes();
+  }
+
+  /// Dos documentos de ejemplo, la primera vez que se abren los archivos.
+  Future<void>? _semillaArchivos;
+
+  @override
+  Future<List<Archivo>> archivos({String? expedienteId}) async {
+    await (_semillaArchivos ??= _cargarArchivosDeEjemplo());
+    return super.archivos(expedienteId: expedienteId);
+  }
+
+  Future<void> _cargarArchivosDeEjemplo() async {
+    if (_prefs.getBool('$_clave.archivos') == true) return;
+    await _prefs.setBool('$_clave.archivos', true);
+    final hoy = DateTime.now();
+    for (final (exp, archivo, nombre, categoria, dias, compartido) in const [
+      ('e1', 'cedula-excepciones', 'Cédula - traslado de excepciones.pdf', CategoriaArchivo.cedula, -12, false),
+      ('e3', 'resolucion-1', 'Resolución 1 - admite demanda de alimentos.pdf', CategoriaArchivo.resolucion, -8,
+          true),
+    ]) {
+      if (_tablas[T.expedientes]?[exp] == null) continue;
+      try {
+        final datos = await rootBundle.load('assets/ejemplos/$archivo.pdf');
+        final a = await subirArchivo(
+          expedienteId: exp,
+          nombre: nombre,
+          bytes: datos.buffer.asUint8List(datos.offsetInBytes, datos.lengthInBytes),
+          categoria: categoria,
+          fecha: DateTime(hoy.year, hoy.month, hoy.day + dias),
+        );
+        if (compartido) await guardarArchivo(a.copyWith(compartido: true));
+      } catch (e) {
+        debugPrint('No se pudo cargar el ejemplo $archivo: $e');
+      }
+    }
+  }
+
+  @override
+  Future<void> guardarBytes(String ruta, Uint8List bytes, String tipo) async {
+    try {
+      await _almacen.guardar(ruta, bytes);
+    } on StateError catch (e) {
+      throw ErrorDatos(e.message);
+    }
+  }
+
+  @override
+  Future<Uint8List> leerBytes(String ruta) async {
+    final bytes = await _almacen.leer(ruta);
+    if (bytes == null) throw const ErrorDatos('El archivo no está en este navegador.');
+    return bytes;
+  }
+
+  @override
+  Future<void> borrarBytes(List<String> rutas) async {
+    for (final r in rutas) {
+      await _almacen.borrar(r);
+    }
+  }
+
+  /// Enlace en vigor con ese token, o el motivo por el que no vale.
+  Map<String, dynamic> _enlaceVigente(String token) {
+    final fila = _tablas[T.enlaces]?.values.where((e) => e['token'] == token).firstOrNull;
+    if (fila == null) throw const ErrorDatos('Este enlace no existe o el estudio lo anuló.');
+    final enlace = EnlaceCliente.fromMap(fila);
+    if (enlace.revocado) throw const ErrorDatos('Este enlace no existe o el estudio lo anuló.');
+    if (!enlace.vigente()) {
+      throw ErrorDatos('Este enlace venció el ${fechaCorta(enlace.expira!)}. Pide uno nuevo a tu abogado.');
+    }
+    if (_tablas[T.expedientes]?[enlace.expedienteId] == null) {
+      throw const ErrorDatos('El expediente ya no está disponible.');
+    }
+    return fila;
+  }
+
+  @override
+  Future<CasoPublico> consultarCaso(String token) async {
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final fila = _enlaceVigente(token);
+    final enlace = EnlaceCliente.fromMap(fila);
+    fila['ultimo_acceso'] = DateTime.now().toUtc().toIso8601String();
+    fila['accesos'] = enlace.accesos + 1;
+    await _persistir();
+    final e = Expediente.fromMap(_tablas[T.expedientes]![enlace.expedienteId]!);
+    Map<String, dynamic>? una(String tabla, String? id) => id == null ? null : _tablas[tabla]?[id];
+    final cliente = una(T.clientes, e.clienteId);
+    final responsable = una(T.perfiles, e.responsableId);
+    return armarCaso(
+      ajustes: await ajustes(),
+      expediente: e,
+      enlace: enlace,
+      cliente: cliente == null ? null : Cliente.fromMap(cliente),
+      responsable: responsable == null ? null : Usuario.fromMap(responsable),
+      plazos: [for (final f in await leer(T.plazos, filtro: 'expediente_id', valor: e.id)) Plazo.fromMap(f)],
+      actuaciones: [
+        for (final f in await leer(T.actuaciones, filtro: 'expediente_id', valor: e.id)) Actuacion.fromMap(f),
+      ],
+      archivos: await archivos(expedienteId: e.id),
+    );
+  }
+
+  @override
+  Future<Uint8List> descargarDocumentoCaso(String token, String archivoId) async {
+    final enlace = EnlaceCliente.fromMap(_enlaceVigente(token));
+    final fila = _tablas[T.archivos]?[archivoId];
+    if (fila == null) throw const ErrorDatos('El documento ya no está disponible.');
+    final a = Archivo.fromMap(fila);
+    if (a.expedienteId != enlace.expedienteId || !a.compartido) {
+      throw const ErrorDatos('El documento ya no está disponible.');
+    }
+    return leerBytes(a.ruta);
   }
 
   @override
@@ -153,7 +271,7 @@ class RepositorioDemo extends Repositorio {
       throw const ErrorDatos('No se puede borrar: el cliente tiene expedientes.');
     }
     if (tabla == T.expedientes) {
-      for (final t in [T.plazos, T.actuaciones, T.horas, T.escritos]) {
+      for (final t in [T.plazos, T.actuaciones, T.horas, T.escritos, T.archivos, T.enlaces]) {
         _tablas[t]?.removeWhere((_, f) => f['expediente_id'] == id);
       }
     }
@@ -258,7 +376,7 @@ class RepositorioDemo extends Repositorio {
 
     for (final t in [
       T.perfiles, T.clientes, T.expedientes, T.plazos, T.actuaciones,
-      T.plantillas, T.escritos, T.horas, T.notificaciones, T.membretes,
+      T.plantillas, T.escritos, T.horas, T.notificaciones, T.membretes, T.archivos, T.enlaces,
     ]) {
       _tablas[t] = {};
     }
@@ -314,12 +432,14 @@ class RepositorioDemo extends Repositorio {
           procedimiento: 'Proceso ordinario laboral',
           organo: '3.° Juzgado Especializado de Trabajo Permanente de Lima',
           especialista: 'Renzo Gutiérrez Lira', contraparte: 'Logística Andina S.A.',
-          responsableId: carlos, honorarios: 4500, apertura: dia(-61)),
+          responsableId: carlos, honorarios: 4500, apertura: dia(-61),
+          cejRevisado: dia(-9), cejEstado: 'EN TRÁMITE'),
       Expediente(id: 'e3', referencia: '2026-041', clienteId: 'c3', materia: 'Familia',
           titulo: 'Alimentos', autos: '01187-2026-0-1817-JP-FC-02',
           procedimiento: 'Proceso único', organo: '2.° Juzgado de Paz Letrado de La Molina',
           especialista: 'Diana Rojas Céspedes', contraparte: 'Raúl Fernando Castañeda Ruiz',
-          responsableId: rosa, honorarios: 2500, apertura: dia(-40)),
+          responsableId: rosa, honorarios: 2500, apertura: dia(-40),
+          cejRevisado: dia(-3), cejEstado: 'EN TRÁMITE'),
       Expediente(id: 'e4', referencia: '2026-044', clienteId: 'c4', materia: 'Contencioso administrativo',
           titulo: 'Nulidad de resolución administrativa', autos: '03562-2026-0-1801-JR-CA-12',
           procedimiento: 'Proceso especial',
@@ -369,17 +489,18 @@ class RepositorioDemo extends Repositorio {
     plazo('e2', 'Recurso de apelación (si procede)', laborable(31), resp: carlos);
 
     var a = 0;
-    void act(String exp, int d, String texto, String autor) => poner(T.actuaciones,
-        Actuacion(id: 'a${a++}', expedienteId: exp, fecha: dia(d, 12), texto: texto, autorId: autor)
+    void act(String exp, int d, String texto, String autor, {bool cliente = false}) => poner(T.actuaciones,
+        Actuacion(id: 'a${a++}', expedienteId: exp, fecha: dia(d, 12), texto: texto, autorId: autor,
+                visibleCliente: cliente)
             .toMap());
     act('e1', -95, 'Apertura del expediente y contrato de locación de servicios firmado.', rosa);
-    act('e1', -70, 'Presentada la demanda por mesa de partes electrónica.', rosa);
+    act('e1', -70, 'Presentada la demanda por mesa de partes electrónica.', rosa, cliente: true);
     act('e1', -12, 'Notificada la contestación con excepciones. Plazo de 5 días para absolver.', milagros);
-    act('e2', -60, 'Acta de conciliación sin acuerdo en el MTPE.', carlos);
-    act('e2', -31, 'Admitida la demanda. Se cita a audiencia de conciliación.', carlos);
+    act('e2', -60, 'Acta de conciliación sin acuerdo en el MTPE.', carlos, cliente: true);
+    act('e2', -31, 'Admitida la demanda. Se cita a audiencia de conciliación.', carlos, cliente: true);
     act('e2', -3, 'Remitidas boletas de pago y liquidación al juzgado.', milagros);
     act('e3', -39, 'Primera entrevista. Partida de nacimiento y gastos recibidos.', rosa);
-    act('e3', -8, 'Resolución N° 1: se admite a trámite la demanda.', rosa);
+    act('e3', -8, 'Resolución N° 1: se admite a trámite la demanda.', rosa, cliente: true);
     act('e4', -20, 'Notificada la resolución que agota la vía administrativa.', carlos);
     act('e5', -30, 'Se suspende la conciliación a pedido de ambas partes.', carlos);
 

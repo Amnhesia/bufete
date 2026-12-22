@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/cej.dart';
 import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
@@ -10,14 +11,23 @@ import '../../widgets/comunes.dart';
 import '../calendario/plazo_form.dart';
 import '../calendario/plazo_tile.dart';
 import '../horas/horas_form.dart';
+import 'archivos_tab.dart';
+import 'cej_panel.dart';
+import 'enlace_cliente.dart';
 import 'estado.dart';
 import 'expediente_form.dart';
 import 'notificar_dialog.dart';
 
+/// Pestañas de la ficha, en orden; el nombre sirve en `?ver=`.
+const pestanasExpediente = ['resumen', 'plazos', 'actuaciones', 'archivos', 'escritos', 'horas'];
+
 class ExpedientePage extends ConsumerWidget {
-  const ExpedientePage({super.key, required this.id});
+  const ExpedientePage({super.key, required this.id, this.ver});
 
   final String id;
+
+  /// Pestaña con la que se abre.
+  final String? ver;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -33,18 +43,19 @@ class ExpedientePage extends ConsumerWidget {
                       child: const Text('Volver a expedientes'))),
             ]);
     }
-    return _Ficha(e);
+    return _Ficha(e, inicial: pestanasExpediente.indexOf(ver ?? '').clamp(0, pestanasExpediente.length - 1));
   }
 }
 
 class _Ficha extends ConsumerWidget {
-  const _Ficha(this.e);
+  const _Ficha(this.e, {this.inicial = 0});
 
   final Expediente e;
+  final int inicial;
 
   Future<void> _eliminar(BuildContext context, WidgetRef ref) async {
     final ok = await confirmar(context, 'Eliminar expediente',
-        'Se borrará ${e.referencia} junto con sus plazos, actuaciones, horas y escritos. '
+        'Se borrará ${e.referencia} junto con sus plazos, actuaciones, horas, escritos y archivos. '
         'Si solo quieres cerrarlo, mejor archívalo.');
     if (!ok || !context.mounted) return;
     if (await intentar(context, () => ref.read(repoProvider).eliminarExpediente(e.id))) {
@@ -68,7 +79,8 @@ class _Ficha extends ConsumerWidget {
     final usuario = ref.watch(usuarioProvider)!;
 
     return DefaultTabController(
-      length: 5,
+      length: pestanasExpediente.length,
+      initialIndex: inicial,
       child: Pagina(children: [
         TextButton.icon(
           style: TextButton.styleFrom(
@@ -112,6 +124,11 @@ class _Ficha extends ConsumerWidget {
               ),
               menuChildren: [
                 MenuItemButton(
+                  leadingIcon: const Icon(Icons.link, size: 18),
+                  onPressed: () => gestionarEnlace(context, e),
+                  child: const Text('Enlace para el cliente'),
+                ),
+                MenuItemButton(
                   leadingIcon: Icon(e.activo ? Icons.archive_outlined : Icons.unarchive_outlined, size: 18),
                   onPressed: () => _archivar(context, ref),
                   child: Text(e.activo ? 'Archivar' : 'Reabrir'),
@@ -133,6 +150,7 @@ class _Ficha extends ConsumerWidget {
             Tab(text: 'Resumen'),
             Tab(text: 'Plazos'),
             Tab(text: 'Actuaciones'),
+            Tab(text: 'Archivos'),
             Tab(text: 'Escritos'),
             Tab(text: 'Horas'),
           ],
@@ -146,7 +164,8 @@ class _Ficha extends ConsumerWidget {
               0 => _Resumen(e),
               1 => _Plazos(e),
               2 => _Actuaciones(e),
-              3 => _Escritos(e),
+              3 => ArchivosExpediente(e),
+              4 => _Escritos(e),
               _ => _Horas(e),
             },
           );
@@ -210,6 +229,8 @@ class _Resumen extends ConsumerWidget {
                     ),
                 ]),
         ),
+        const SizedBox(height: 20),
+        _EnlaceResumen(e),
         const SizedBox(height: 20),
         Seccion(
           titulo: 'Tiempo dedicado',
@@ -311,6 +332,7 @@ class _Actuaciones extends ConsumerStatefulWidget {
 class _ActuacionesState extends ConsumerState<_Actuaciones> {
   final _texto = TextEditingController();
   bool _guardando = false;
+  bool _visible = false;
 
   @override
   void dispose() {
@@ -329,18 +351,36 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
           fecha: DateTime.now(),
           texto: texto,
           autorId: ref.read(usuarioProvider)?.id,
+          visibleCliente: _visible,
         )));
     if (!mounted) return;
     setState(() => _guardando = false);
     if (ok) {
       _texto.clear();
+      setState(() => _visible = false);
       ref.invalidate(actuacionesProvider(widget.e.id));
       ref.invalidate(actividadProvider);
     }
   }
 
+  Future<void> _alternarVisible(Actuacion a) async {
+    await intentar(context, () => ref.read(repoProvider).guardarActuacion(a.copyWith(visibleCliente: !a.visibleCliente)));
+    ref.invalidate(actuacionesProvider(widget.e.id));
+  }
+
   @override
   Widget build(BuildContext context) {
+    final numero = NumeroCej.leer(widget.e.autos);
+    final historial = _historial(context);
+    if (numero == null) return historial;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      PanelCej(widget.e, numero),
+      const SizedBox(height: 20),
+      historial,
+    ]);
+  }
+
+  Widget _historial(BuildContext context) {
     final t = Tonos.of(context);
     final usuarios = ref.watch(usuariosPorIdProvider);
     return Seccion(
@@ -356,7 +396,15 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
                   hintText: 'Anota una actuación: llamada, notificación recibida, escrito presentado…'),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: _visible ? 'La verá el cliente en su enlace' : 'Solo para el estudio',
+            isSelected: _visible,
+            onPressed: () => setState(() => _visible = !_visible),
+            icon: const Icon(Icons.visibility_off_outlined),
+            selectedIcon: const Icon(Icons.visibility_outlined),
+          ),
+          const SizedBox(width: 4),
           FilledButton(onPressed: _guardando ? null : _anadir, child: const Text('Anotar')),
         ]),
         const SizedBox(height: 18),
@@ -389,12 +437,23 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         SelectableText(a.texto),
                         const SizedBox(height: 3),
-                        Text(
-                          [fechaCorta(a.fecha), usuarios[a.autorId]?.nombre].nonNulls.join(' · '),
-                          style: TextStyle(fontSize: 12, color: t.tenue),
-                        ),
+                        Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                          Text(
+                            [fechaCorta(a.fecha), usuarios[a.autorId]?.nombre].nonNulls.join(' · '),
+                            style: TextStyle(fontSize: 12, color: t.tenue),
+                          ),
+                          if (a.delCej) Etiqueta('CEJ', color: t.tenue),
+                          if (a.visibleCliente) Etiqueta('Lo ve el cliente', color: t.ok),
+                        ]),
                       ]),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: a.visibleCliente ? 'Ocultar al cliente' : 'Mostrar al cliente',
+                    iconSize: 16,
+                    color: a.visibleCliente ? t.ok : t.tenue,
+                    onPressed: () => _alternarVisible(a),
+                    icon: Icon(a.visibleCliente ? Icons.visibility_outlined : Icons.visibility_off_outlined),
                   ),
                   IconButton(
                     tooltip: 'Borrar',
@@ -499,6 +558,34 @@ class _Horas extends ConsumerWidget {
           ),
         ]);
       }),
+    );
+  }
+}
+
+class _EnlaceResumen extends ConsumerWidget {
+  const _EnlaceResumen(this.e);
+
+  final Expediente e;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Tonos.of(context);
+    final vigente = ref.watch(enlacesProvider(e.id)).value?.where((l) => l.vigente()).firstOrNull;
+    return Seccion(
+      titulo: 'Enlace para el cliente',
+      accion: TextButton(
+        onPressed: () => gestionarEnlace(context, e),
+        child: Text(vigente == null ? 'Crear' : 'Gestionar'),
+      ),
+      child: Text(
+        vigente == null
+            ? 'Sin enlace. Crea uno para que el cliente consulte el estado del asunto sin llamar.'
+            : vigente.accesos == 0
+                ? 'Activo. El cliente aún no lo ha abierto.'
+                : 'Activo. Abierto ${vigente.accesos == 1 ? '1 vez' : '${vigente.accesos} veces'}'
+                    '${vigente.ultimoAcceso == null ? '' : ', la última ${relativo(vigente.ultimoAcceso!.toLocal())}'}.',
+        style: TextStyle(color: vigente == null ? t.tenue : null),
+      ),
     );
   }
 }

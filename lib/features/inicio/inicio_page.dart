@@ -8,6 +8,7 @@ import '../../data/modelos.dart';
 import '../../data/providers.dart';
 import '../../widgets/comunes.dart';
 import '../calendario/plazo_tile.dart';
+import '../expedientes/cej_panel.dart' show diasSinRevisarCej, tocaRevisarCej;
 
 final _soloMiosProvider = NotifierProvider<_SoloMios, bool>(_SoloMios.new);
 
@@ -36,7 +37,7 @@ class InicioPage extends ConsumerWidget {
     final columnaPlazos = const _ProximosPlazos();
     final columnaActividad = const Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [_Actividad(), SizedBox(height: 20), _Correos()],
+      children: [_RevisionCej(), _Actividad(), SizedBox(height: 20), _Correos()],
     );
 
     return Pagina(children: [
@@ -239,6 +240,55 @@ class _Correos extends ConsumerWidget {
             ),
         ]);
       }),
+    );
+  }
+}
+
+/// Expedientes judiciales que llevan tiempo sin revisar en el CEJ.
+class _RevisionCej extends ConsumerWidget {
+  const _RevisionCej();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Tonos.of(context);
+    final cada = ref.watch(ajustesProvider).value?.cejDias ?? 7;
+    final yo = ref.watch(usuarioProvider);
+    final soloMios = ref.watch(_soloMiosProvider);
+    final pendientes = (ref.watch(expedientesProvider).value ?? const <Expediente>[])
+        .where((e) => tocaRevisarCej(e, cada) && (!soloMios || e.responsableId == yo?.id))
+        .toList()
+      // Primero los nunca revisados, luego los más antiguos.
+      ..sort((a, b) => (diasSinRevisarCej(b) ?? 1 << 30).compareTo(diasSinRevisarCej(a) ?? 1 << 30));
+    if (pendientes.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Seccion(
+        titulo: 'Revisar en el CEJ (${pendientes.length})',
+        relleno: false,
+        child: Column(children: [
+          for (final e in pendientes.take(6))
+            ListTile(
+              leading: Icon(Icons.gavel_outlined, size: 18, color: t.aviso),
+              title: Text(e.titulo, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                [
+                  e.autos ?? e.referencia,
+                  switch (diasSinRevisarCej(e)) {
+                    null => 'nunca revisado',
+                    final d => 'hace $d días',
+                  },
+                ].join(' · '),
+                style: TextStyle(color: t.tenue),
+              ),
+              onTap: () => context.go('/expedientes/${e.id}?ver=actuaciones'),
+            ),
+          if (pendientes.length > 6)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Text('y ${pendientes.length - 6} más', style: TextStyle(color: t.tenue, fontSize: 13)),
+            ),
+        ]),
+      ),
     );
   }
 }

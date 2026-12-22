@@ -1,6 +1,6 @@
 # Bufete
 
-Aplicación web para estudios de abogados en el Perú: expedientes, agenda procesal con cómputo de plazos, redacción de escritos y minutas con plantillas, membretes propios, consulta de DNI y RUC, y avisos por correo a abogados y clientes.
+Aplicación web para estudios de abogados en el Perú: expedientes con sus documentos, agenda procesal que propone el plazo legal, redacción de escritos y minutas con plantillas (también a partir de los Word del estudio), membretes propios, consulta de DNI y RUC, seguimiento del CEJ, una página de consulta para el cliente y avisos por correo a abogados y clientes.
 
 Hecha con Flutter (web) y Supabase (Postgres, autenticación y funciones).
 
@@ -8,13 +8,19 @@ Hecha con Flutter (web) y Supabase (Postgres, autenticación y funciones).
 
 ## Qué hace
 
-- **Expedientes.** N° de expediente judicial, juzgado o entidad, especialista legal, proceso, contraparte, responsable, honorarios y estado. Cada expediente tiene su historial de actuaciones, sus plazos, sus escritos y el tiempo dedicado.
+- **Expedientes.** N° de expediente judicial, juzgado o entidad, especialista legal, proceso, contraparte, responsable, honorarios y estado. Cada expediente tiene su historial de actuaciones, sus plazos, sus documentos, sus escritos y el tiempo dedicado.
+- **Documentos del expediente.** Resoluciones, cédulas, escritos presentados y anexos en PDF, Word o imagen (hasta 25 MB, varios a la vez). Se ven sin descargarlos: el PDF y las imágenes en la propia página, el Word como texto. Cada archivo lleva su tipo y la fecha del documento; desde una cédula o resolución se calcula el plazo con la fecha de notificación ya puesta.
 - **Agenda y plazos.** Vista mensual y del día, con vencimientos, audiencias, reuniones y tareas. Calcula el último día de un plazo en días hábiles desde el día siguiente a la notificación: excluye sábados, domingos, feriados nacionales (Jueves y Viernes Santo incluidos), el 4 de agosto (Día del Juez, opcional) y los feriados regionales o días no laborables que se añadan. Avisa si eliges una fecha inhábil y exporta a Outlook, Google Calendar o Apple (`.ics`).
+- **Plazo legal propuesto.** Al registrar una notificación se elige qué se notificó (traslado de la demanda, sentencia, auto, requerimiento…) y la aplicación propone el plazo que fija la ley según la vía del expediente: Código Procesal Civil (conocimiento, abreviado, sumarísimo, ejecución y recursos), Nueva Ley Procesal del Trabajo 29497, Código Procesal Penal, proceso contencioso administrativo, familia, procesos constitucionales, procedimiento administrativo (TUO de la Ley 27444) y tributario. Cuenta en días hábiles, naturales o meses (art. 183 del Código Civil) y, si la notificación llegó a la casilla SINOE, desde el segundo día hábil siguiente (art. 155-C de la LOPJ). Quien registra confirma o corrige el resultado.
 - **Redacción tipo Word.** El escrito se redacta sobre una hoja A4 con cinta de opciones: fuente y tamaño, negrita, cursiva, subrayado, tachado, subíndice y superíndice, color de letra y resaltado, viñetas y numeración, sangría, interlineado, alineación, buscar y reemplazar, deshacer, zoom y contador de palabras. Se descarga en **Word (.docx)** o PDF.
 - **Plantillas peruanas.** 35 modelos listos: escritos judiciales (apersonamiento, variación de domicilio procesal y casilla SINOE, apelación, medida cautelar, desalojo…), familia, laboral, penal, minutas notariales (compraventa, constitución de S.A.C. y E.I.R.L., donación, anticipo de legítima, poder, mutuo), sucesión intestada notarial, cartas notariales, conciliación extrajudicial, procedimiento administrativo (TUO de la Ley 27444, Ley 27806) y contratos. Los datos del expediente (cliente con sus generales, N° de expediente, juzgado, abogado, colegiatura, casilla…) se rellenan solos y el resto se completa en un formulario agrupado por interviniente. Los importes salen también en letras («MIL DOSCIENTOS CINCUENTA Y 00/100 SOLES»).
+- **Modelos propios desde Word.** Se sube un .docx del estudio y queda como plantilla: conserva negritas, subrayados, alineación y numeración, y convierte en datos lo que ya estaba marcado (`[NOMBRE DEL CLIENTE]`, `«DNI»`, `<<FECHA>>`, `{MONTO}`, `XXXXXXXX`, campos de combinación de correspondencia). Lo que coincide con un dato del expediente (cliente, N° de expediente, juzgado…) se rellena solo. Lo que falte se marca seleccionándolo en el texto y pulsando *Convertir selección en dato*.
 - **Membretes y marcas de agua.** Se sube un Word en blanco con el membrete, el pie o la marca de agua ya puestos y queda como modelo. Al redactar se elige qué membrete usar; el Word descargado conserva la cabecera, el pie, la marca de agua y los márgenes del original, y la vista previa y el PDF los reproducen.
 - **Consulta de DNI y RUC.** Con la API de RomSystems, al escribir un DNI se rellenan nombres y apellidos; con un RUC, la razón social y el domicilio fiscal (y se avisa si el contribuyente está de baja o no habido). Ocupación, estado civil y domicilio real se escriben a mano. Funciona en la ficha del cliente y en cada DNI o RUC de las plantillas.
 - **Avisos por correo.** Recordatorio al responsable con la antelación elegida y el mismo día; aviso al cliente cuando se marca el plazo para ello; alerta si un vencimiento se queda sin marcar como hecho; agenda semanal los lunes. También se puede escribir al cliente desde la ficha del expediente. Todo queda en un historial.
+- **Seguimiento del CEJ.** Cada expediente judicial muestra cuándo se revisó por última vez en la Consulta de Expedientes Judiciales del Poder Judicial, con su número desglosado para copiarlo en el buscador. Se copia el detalle desde el CEJ y se pega en la aplicación: los movimientos nuevos pasan al historial (los ya registrados se ignoran) y desde cada resolución se puede calcular el plazo. El inicio y el correo de los lunes recuerdan qué expedientes llevan tiempo sin revisar (cada 7 días por defecto, configurable).
+- **Página para el cliente.** Desde el expediente se crea una dirección de solo lectura, con caducidad, para que el cliente vea el estado del asunto, las próximas audiencias y citas, las novedades que el estudio marque como visibles y los documentos que comparta. No necesita cuenta; el estudio puede anularla o generar otra en cualquier momento y ve cuántas veces se abrió.
+- **Copia de seguridad en Excel.** El administrador descarga en un solo .xlsx los expedientes, clientes, agenda, actuaciones, horas, escritos, plantillas, la lista de documentos, usuarios y correos enviados, una hoja por apartado, con fechas e importes en formato de Excel.
 - **Usuarios y permisos.** Alta por invitación, con tres roles (administrador, abogado, asistente). Los permisos se aplican en la base de datos con RLS, no solo en la interfaz.
 - **Además:** búsqueda global (`Ctrl K`), panel de inicio con lo urgente, registro de horas con exportación a CSV, tema oscuro, registro de auditoría de cambios y diseño adaptado al móvil.
 
@@ -47,6 +53,7 @@ También se puede publicar en GitHub Pages: el flujo `.github/workflows/pages.ym
    supabase functions deploy invitar-usuario
    supabase functions deploy consulta-documento
    supabase functions deploy recordatorios --no-verify-jwt
+   supabase functions deploy caso --no-verify-jwt
    ```
 
 3. Configura el correo. Se usa [Resend](https://resend.com); hace falta un dominio verificado.
@@ -68,6 +75,8 @@ También se puede publicar en GitHub Pages: el flujo `.github/workflows/pages.ym
    ```
 
    La tarea se ejecuta cada día a las 6:45 de Lima (ver `supabase/migrations/*_recordatorios.sql`).
+
+   `db push` crea también el almacenamiento privado `expedientes` para los documentos. La función `caso` es pública a propósito: atiende la página del cliente y solo responde a una dirección vigente, con los datos que el estudio decidió mostrar; los documentos compartidos se entregan con enlaces firmados de cinco minutos.
 
 5. Configura la consulta de DNI y RUC con tu cuenta de RomSystems. El token queda como secreto del proyecto y no llega al navegador:
 
@@ -97,22 +106,30 @@ También se puede publicar en GitHub Pages: el flujo `.github/workflows/pages.ym
 
 ```
 lib/
-  core/        cómputo de plazos, plantillas, importes en letras, Word (.docx),
-               lectura de membretes, consulta de DNI/RUC, .ics, tema
+  core/        cómputo de plazos y plazos legales, plantillas, importes en letras,
+               Word (.docx), importación de modelos, lectura de membretes,
+               lectura del CEJ, Excel (.xlsx), consulta de DNI/RUC, .ics, tema
   data/        modelos, repositorio (Supabase y demostración), providers
   features/    una carpeta por sección de la aplicación
   widgets/     componentes comunes
 supabase/
-  migrations/  esquema, RLS, auditoría, plantillas iniciales y cron
-  functions/   notificar, invitar-usuario, consulta-documento y recordatorios (Deno)
+  migrations/  esquema, RLS, auditoría, plantillas iniciales, cron y documentos
+  functions/   notificar, invitar-usuario, consulta-documento, recordatorios
+               y caso (página del cliente) (Deno)
 assets/
   membretes/   dos membretes de ejemplo (.docx)
-test/          plazos, plantillas, importes en letras, documento, membretes y consulta
+  ejemplos/    documentos ficticios para la demostración (.pdf)
+test/          plazos, plazos legales, plantillas, importes en letras, documento,
+               membretes, consulta, importación de Word, CEJ, Excel y página del cliente
 ```
 
 ## Notas
 
 - El cómputo de plazos sigue el criterio del artículo 147 del Código Procesal Civil: el plazo empieza al día siguiente de la notificación y solo corren los días hábiles. Los días no laborables que decreten el Gobierno o la Corte Superior se añaden en *Ajustes*. Comprueba siempre los vencimientos críticos.
+- Los plazos legales propuestos son una ayuda: la tabla recoge los plazos generales de cada norma, pero manda lo que diga la resolución notificada (un juez puede fijar otro plazo) y las normas especiales. Revisa siempre el resultado antes de guardarlo.
+- El CEJ no tiene una API pública y pide resolver un captcha en cada consulta. Por eso la revisión no es automática ni se intenta saltar el captcha: la aplicación lleva la cuenta de qué toca revisar, abre el CEJ y lee lo que se copia de él.
+- La copia en Excel no incluye los archivos subidos (la hoja *Archivos* los lista). Contiene datos personales: guárdala en un lugar seguro.
+- En la demostración, los documentos y la página del cliente viven en el navegador donde se crearon: la dirección para el cliente solo se abre desde ese mismo navegador.
 - Las plantillas se editan en *Escritos → Plantillas* con un marcado sencillo: `{{dato}}`, `{{monto:moneda}}`, `{{monto_letras:letras}}`, `{{vendedor_dni:dni}}`, `{{empresa_ruc:ruc}}`, `{{fecha_firma:fecha}}`; `>>` alinea a la derecha (sumilla), `^^` centra y `- ` hace viñeta; `**negrita**` y `++subrayado++`.
 - El Word sin membrete sale en A4 con márgenes de 2,5 cm (3 cm el izquierdo). Con membrete se respetan los del archivo subido.
 - El generador de PDF se carga de forma diferida: no pesa en la primera carga de la aplicación.

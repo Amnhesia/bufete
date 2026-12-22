@@ -216,6 +216,8 @@ class Expediente {
     this.responsableId,
     this.honorarios,
     this.notas,
+    this.cejRevisado,
+    this.cejEstado,
   });
 
   final String id;
@@ -242,6 +244,12 @@ class Expediente {
   final double? honorarios;
   final String? notas;
 
+  /// Última vez que se revisó en la Consulta de Expedientes Judiciales.
+  final DateTime? cejRevisado;
+
+  /// Estado y etapa procesal según el CEJ en esa revisión.
+  final String? cejEstado;
+
   bool get activo => estado != EstadoExpediente.archivado;
 
   factory Expediente.fromMap(Map<String, dynamic> m) => Expediente(
@@ -260,6 +268,8 @@ class Expediente {
         responsableId: m['responsable_id'] as String?,
         honorarios: (m['honorarios'] as num?)?.toDouble(),
         notas: _texto(m['notas']),
+        cejRevisado: _fechaOpt(m['cej_revisado']),
+        cejEstado: _texto(m['cej_estado']),
       );
 
   Map<String, dynamic> toMap() => {
@@ -278,11 +288,24 @@ class Expediente {
         'responsable_id': responsableId,
         'honorarios': honorarios,
         'notas': notas,
+        'cej_revisado': cejRevisado?.toUtc().toIso8601String(),
+        'cej_estado': cejEstado,
       };
 
-  Expediente copyWith({EstadoExpediente? estado}) => Expediente.fromMap({
+  Expediente copyWith({
+    EstadoExpediente? estado,
+    DateTime? cejRevisado,
+    String? cejEstado,
+    String? especialista,
+    String? organo,
+  }) =>
+      Expediente.fromMap({
         ...toMap(),
         'estado': (estado ?? this.estado).name,
+        if (cejRevisado != null) 'cej_revisado': cejRevisado.toUtc().toIso8601String(),
+        'cej_estado': ?cejEstado,
+        'especialista': ?especialista,
+        'organo': ?organo,
       });
 }
 
@@ -379,6 +402,9 @@ class Actuacion {
     required this.fecha,
     required this.texto,
     this.autorId,
+    this.visibleCliente = false,
+    this.origen = 'manual',
+    this.clave,
   });
 
   final String id;
@@ -387,12 +413,26 @@ class Actuacion {
   final String texto;
   final String? autorId;
 
+  /// Se muestra en el enlace de consulta del cliente.
+  final bool visibleCliente;
+
+  /// `manual` o `cej` (importada del seguimiento del CEJ).
+  final String origen;
+
+  /// Huella del movimiento del CEJ, para no importarlo dos veces.
+  final String? clave;
+
+  bool get delCej => origen == 'cej';
+
   factory Actuacion.fromMap(Map<String, dynamic> m) => Actuacion(
         id: m['id'] as String,
         expedienteId: m['expediente_id'] as String,
         fecha: _fecha(m['fecha']),
         texto: m['texto'] as String,
         autorId: m['autor_id'] as String?,
+        visibleCliente: m['visible_cliente'] as bool? ?? false,
+        origen: m['origen'] as String? ?? 'manual',
+        clave: _texto(m['clave']),
       );
 
   Map<String, dynamic> toMap() => {
@@ -401,6 +441,185 @@ class Actuacion {
         'fecha': fecha.toUtc().toIso8601String(),
         'texto': texto,
         'autor_id': autorId,
+        'visible_cliente': visibleCliente,
+        'origen': origen,
+        'clave': clave,
+      };
+
+  Actuacion copyWith({bool? visibleCliente}) =>
+      Actuacion.fromMap({...toMap(), 'visible_cliente': visibleCliente ?? this.visibleCliente});
+}
+
+enum CategoriaArchivo {
+  resolucion('Resolución'),
+  cedula('Cédula o notificación'),
+  escrito('Escrito presentado'),
+  prueba('Prueba o anexo'),
+  contrato('Documento del cliente'),
+  otro('Otro');
+
+  const CategoriaArchivo(this.etiqueta);
+  final String etiqueta;
+
+  static CategoriaArchivo desde(String? s) =>
+      values.firstWhere((c) => c.name == s, orElse: () => CategoriaArchivo.otro);
+
+  /// Primera suposición a partir del nombre del archivo.
+  static CategoriaArchivo segun(String nombre) {
+    final n = nombre.toLowerCase();
+    bool hay(List<String> palabras) => palabras.any(n.contains);
+    if (hay(['cedula', 'cédula', 'notificacion', 'notificación', 'sinoe'])) return cedula;
+    if (hay(['resolucion', 'resolución', 'sentencia', 'auto ', 'decreto', 'res.', 'res_', 'res-'])) {
+      return resolucion;
+    }
+    if (hay(['escrito', 'demanda', 'contestacion', 'contestación', 'apelacion', 'apelación', 'recurso',
+      'alegato', 'cargo'])) {
+      return escrito;
+    }
+    if (hay(['contrato', 'poder', 'dni', 'partida', 'vigencia', 'ficha', 'minuta', 'escritura'])) return contrato;
+    if (hay(['anexo', 'prueba', 'boleta', 'factura', 'recibo', 'foto', 'pericia', 'informe'])) return prueba;
+    return otro;
+  }
+}
+
+/// Documento guardado en un expediente.
+class Archivo {
+  const Archivo({
+    required this.id,
+    required this.expedienteId,
+    required this.nombre,
+    required this.tipo,
+    required this.tamano,
+    required this.ruta,
+    required this.creado,
+    this.categoria = CategoriaArchivo.otro,
+    this.fecha,
+    this.notas,
+    this.compartido = false,
+    this.subidoPor,
+  });
+
+  final String id;
+  final String expedienteId;
+  final String nombre;
+
+  /// Tipo MIME.
+  final String tipo;
+
+  /// En bytes.
+  final int tamano;
+
+  /// Ruta en el almacenamiento (en la demo, la clave local).
+  final String ruta;
+  final DateTime creado;
+  final CategoriaArchivo categoria;
+
+  /// Fecha del documento (de la resolución, de la notificación…).
+  final DateTime? fecha;
+  final String? notas;
+
+  /// El cliente lo puede ver y descargar desde su enlace de consulta.
+  final bool compartido;
+  final String? subidoPor;
+
+  factory Archivo.fromMap(Map<String, dynamic> m) => Archivo(
+        id: m['id'] as String,
+        expedienteId: m['expediente_id'] as String,
+        nombre: m['nombre'] as String,
+        tipo: m['tipo'] as String? ?? 'application/octet-stream',
+        tamano: (m['tamano'] as num?)?.toInt() ?? 0,
+        ruta: m['ruta'] as String,
+        creado: _fecha(m['creado']),
+        categoria: CategoriaArchivo.desde(m['categoria'] as String?),
+        fecha: _fechaOpt(m['fecha']),
+        notas: _texto(m['notas']),
+        compartido: m['compartido'] as bool? ?? false,
+        subidoPor: m['subido_por'] as String?,
+      );
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'expediente_id': expedienteId,
+        'nombre': nombre,
+        'tipo': tipo,
+        'tamano': tamano,
+        'ruta': ruta,
+        'creado': creado.toUtc().toIso8601String(),
+        'categoria': categoria.name,
+        'fecha': fecha?.toIso8601String().substring(0, 10),
+        'notas': notas,
+        'compartido': compartido,
+        'subido_por': subidoPor,
+      };
+
+  Archivo copyWith({
+    String? nombre,
+    CategoriaArchivo? categoria,
+    DateTime? fecha,
+    bool quitarFecha = false,
+    String? notas,
+    bool? compartido,
+  }) =>
+      Archivo.fromMap({
+        ...toMap(),
+        'nombre': ?nombre,
+        if (categoria != null) 'categoria': categoria.name,
+        if (fecha != null || quitarFecha) 'fecha': fecha?.toIso8601String().substring(0, 10),
+        'notas': ?notas,
+        'compartido': ?compartido,
+      });
+}
+
+/// Enlace de solo lectura con el que el cliente consulta su expediente.
+class EnlaceCliente {
+  const EnlaceCliente({
+    required this.id,
+    required this.expedienteId,
+    required this.token,
+    required this.creado,
+    this.creadoPor,
+    this.expira,
+    this.revocado = false,
+    this.ultimoAcceso,
+    this.accesos = 0,
+  });
+
+  final String id;
+  final String expedienteId;
+
+  /// Secreto aleatorio que va en la dirección.
+  final String token;
+  final DateTime creado;
+  final String? creadoPor;
+  final DateTime? expira;
+  final bool revocado;
+  final DateTime? ultimoAcceso;
+  final int accesos;
+
+  bool vigente([DateTime? ahora]) => !revocado && (expira == null || expira!.isAfter(ahora ?? DateTime.now()));
+
+  factory EnlaceCliente.fromMap(Map<String, dynamic> m) => EnlaceCliente(
+        id: m['id'] as String,
+        expedienteId: m['expediente_id'] as String,
+        token: m['token'] as String,
+        creado: _fecha(m['creado']),
+        creadoPor: m['creado_por'] as String?,
+        expira: _fechaOpt(m['expira']),
+        revocado: m['revocado'] as bool? ?? false,
+        ultimoAcceso: _fechaOpt(m['ultimo_acceso']),
+        accesos: (m['accesos'] as num?)?.toInt() ?? 0,
+      );
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'expediente_id': expedienteId,
+        'token': token,
+        'creado': creado.toUtc().toIso8601String(),
+        'creado_por': creadoPor,
+        'expira': expira?.toUtc().toIso8601String(),
+        'revocado': revocado,
+        'ultimo_acceso': ultimoAcceso?.toUtc().toIso8601String(),
+        'accesos': accesos,
       };
 }
 
@@ -620,6 +839,7 @@ class Ajustes {
     this.fuente = 'Arial',
     this.tamano = 12,
     this.membreteId,
+    this.cejDias = 7,
   });
 
   /// Nombre del estudio jurídico.
@@ -644,6 +864,10 @@ class Ajustes {
   /// Membrete que se propone por defecto.
   final String? membreteId;
 
+  /// Cada cuántos días hay que revisar en el CEJ los expedientes judiciales
+  /// en trámite. 0 desactiva el aviso.
+  final int cejDias;
+
   factory Ajustes.fromMap(Map<String, dynamic> m) => Ajustes(
         despacho: m['despacho'] as String? ?? 'Mi estudio',
         ciudad: m['ciudad'] as String? ?? 'Lima',
@@ -657,6 +881,7 @@ class Ajustes {
         fuente: m['fuente'] as String? ?? 'Arial',
         tamano: (m['tamano'] as num?)?.toDouble() ?? 12,
         membreteId: m['membrete_id'] as String?,
+        cejDias: (m['cej_dias'] as num?)?.toInt() ?? 7,
       );
 
   Map<String, dynamic> toMap() => {
@@ -670,6 +895,7 @@ class Ajustes {
         'fuente': fuente,
         'tamano': tamano,
         'membrete_id': membreteId,
+        'cej_dias': cejDias,
       };
 
   Ajustes copyWith({String? membreteId, bool quitarMembrete = false}) => Ajustes.fromMap({

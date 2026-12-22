@@ -7,14 +7,18 @@ import '../../data/providers.dart';
 import '../../widgets/comunes.dart';
 
 /// Redactar y enviar un correo al cliente desde el expediente.
-Future<void> notificarCliente(BuildContext context, Expediente e, Cliente c) =>
-    showDialog<void>(context: context, builder: (_) => _Notificar(e, c));
+Future<void> notificarCliente(BuildContext context, Expediente e, Cliente c, {String? asunto, String? mensaje}) =>
+    showDialog<void>(context: context, builder: (_) => _Notificar(e, c, asunto: asunto, mensaje: mensaje));
 
 class _Notificar extends ConsumerStatefulWidget {
-  const _Notificar(this.expediente, this.cliente);
+  const _Notificar(this.expediente, this.cliente, {this.asunto, this.mensaje});
 
   final Expediente expediente;
   final Cliente cliente;
+
+  /// Texto propuesto; si falta, un saludo con el hueco para escribir.
+  final String? asunto;
+  final String? mensaje;
 
   @override
   ConsumerState<_Notificar> createState() => _NotificarState();
@@ -23,7 +27,7 @@ class _Notificar extends ConsumerStatefulWidget {
 class _NotificarState extends ConsumerState<_Notificar> {
   final _form = GlobalKey<FormState>();
   late final _asunto = TextEditingController(
-      text: 'Su asunto ${widget.expediente.referencia}: novedades');
+      text: widget.asunto ?? 'Su asunto ${widget.expediente.referencia}: novedades');
   late final _cuerpo = TextEditingController(text: _plantilla());
   bool _enviando = false;
 
@@ -31,7 +35,7 @@ class _NotificarState extends ConsumerState<_Notificar> {
     final yo = ref.read(usuarioProvider);
     final saludo = widget.cliente.nombre.contains(',') ? 'Estimados señores' : 'Estimado/a ${widget.cliente.nombre.split(' ').first}';
     return '$saludo:\n\n'
-        'Le escribimos en relación con el asunto «${widget.expediente.titulo}».\n\n'
+        '${widget.mensaje ?? 'Le escribimos en relación con el asunto «${widget.expediente.titulo}».\n\n'}'
         '\n\n'
         'Quedamos a su disposición para cualquier aclaración.\n\n'
         'Un saludo,\n${yo?.nombre ?? ''}';

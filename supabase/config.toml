@@ -19,3 +19,7 @@ enable_confirmations = true
 [functions.recordatorios]
 # La llama pg_cron con un secreto propio, no con un JWT de usuario.
 verify_jwt = false
+
+[functions.caso]
+# Consulta pública del cliente: la protege la clave aleatoria del enlace.
+verify_jwt = false

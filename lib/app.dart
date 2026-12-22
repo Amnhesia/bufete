@@ -7,6 +7,7 @@ import 'data/providers.dart';
 import 'features/ajustes/ajustes_page.dart';
 import 'features/auth/login_page.dart';
 import 'features/calendario/calendario_page.dart';
+import 'features/caso/caso_page.dart';
 import 'features/clientes/cliente_page.dart';
 import 'features/clientes/clientes_page.dart';
 import 'features/escritos/escritos_page.dart';
@@ -37,6 +38,8 @@ final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     refreshListenable: repo.sesion,
     redirect: (context, state) {
+      // La consulta del cliente es pública: la protege la clave del enlace.
+      if (state.matchedLocation.startsWith('/caso/')) return null;
       final usuario = repo.sesion.value;
       final enLogin = state.matchedLocation == '/entrar';
       if (usuario == null) return enLogin ? null : '/entrar';
@@ -46,6 +49,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/entrar', builder: (_, _) => const LoginPage()),
+      GoRoute(path: '/caso/:token', builder: (_, s) => CasoPage(token: s.pathParameters['token']!)),
       ShellRoute(
         builder: (_, state, child) => Shell(ubicacion: state.matchedLocation, child: child),
         routes: [
@@ -56,7 +60,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: ':id',
-                pageBuilder: (_, s) => sin(ExpedientePage(id: s.pathParameters['id']!)),
+                pageBuilder: (_, s) =>
+                    sin(ExpedientePage(id: s.pathParameters['id']!, ver: s.uri.queryParameters['ver'])),
               ),
             ],
           ),
@@ -89,7 +94,10 @@ final routerProvider = Provider<GoRouter>((ref) {
               ),
               GoRoute(
                 path: 'plantillas/:id',
-                pageBuilder: (_, s) => sin(PlantillaPage(id: s.pathParameters['id']!)),
+                pageBuilder: (_, s) => sin(PlantillaPage(
+                  id: s.pathParameters['id']!,
+                  borrador: s.extra is BorradorPlantilla ? s.extra! as BorradorPlantilla : null,
+                )),
               ),
             ],
           ),

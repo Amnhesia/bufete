@@ -3,27 +3,32 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/formato.dart';
+import '../../core/plazos_legales.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
 import '../../widgets/campo_fecha.dart';
 import '../../widgets/comunes.dart';
 
+/// Con [notificacion] el formulario se abre ya en «calcular desde la
+/// notificación», con esa fecha; [titulo] propone la descripción.
 Future<void> editarPlazo(BuildContext context, WidgetRef ref,
-        {Plazo? plazo, String? expedienteId, DateTime? fecha}) =>
+        {Plazo? plazo, String? expedienteId, DateTime? fecha, DateTime? notificacion, String? titulo}) =>
     showDialog<void>(
       context: context,
-      builder: (_) => _PlazoForm(plazo, expedienteId, fecha),
+      builder: (_) => _PlazoForm(plazo, expedienteId, fecha, notificacion: notificacion, titulo: titulo),
     );
 
 void refrescarPlazos(WidgetRef ref) => ref.invalidate(plazosProvider);
 
 class _PlazoForm extends ConsumerStatefulWidget {
-  const _PlazoForm(this.plazo, this.expedienteId, this.fecha);
+  const _PlazoForm(this.plazo, this.expedienteId, this.fecha, {this.notificacion, this.titulo});
 
   final Plazo? plazo;
   final String? expedienteId;
   final DateTime? fecha;
+  final DateTime? notificacion;
+  final String? titulo;
 
   @override
   ConsumerState<_PlazoForm> createState() => _PlazoFormState();
@@ -32,7 +37,7 @@ class _PlazoForm extends ConsumerStatefulWidget {
 class _PlazoFormState extends ConsumerState<_PlazoForm> {
   final _form = GlobalKey<FormState>();
   late final Plazo? p = widget.plazo;
-  late final _titulo = TextEditingController(text: p?.titulo);
+  late final _titulo = TextEditingController(text: p?.titulo ?? widget.titulo);
   late final _lugar = TextEditingController(text: p?.lugar);
   late final _descripcion = TextEditingController(text: p?.descripcion);
   late final _dias = TextEditingController(text: '20');
@@ -47,10 +52,19 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
   late int _aviso = p?.avisoDias ?? ref.read(ajustesProvider).value?.avisoDias ?? 3;
   late bool _avisarCliente = p?.avisarCliente ?? false;
 
-  bool _calcular = false;
-  DateTime _notificacion = DateTime.now();
-  bool _habiles = true;
+  late bool _calcular = p == null && widget.notificacion != null;
+  late DateTime _notificacion = widget.notificacion ?? DateTime.now();
+  Computo _computo = Computo.habiles;
   bool _guardando = false;
+
+  /// Plazo de la tabla legal elegido, si lo hay.
+  PlazoLegal? _legal;
+  bool _casilla = false;
+  bool _todasLasVias = false;
+
+  /// Último título puesto a partir del plazo legal: si el usuario no lo ha
+  /// cambiado, se sustituye al elegir otro.
+  String? _tituloPropuesto;
 
   @override
   void dispose() {
@@ -60,16 +74,68 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
     super.dispose();
   }
 
-  DateTime? get _calculada {
+  bool get _casillaAplicable => _legal?.judicial ?? true;
+
+  Computado? get _calculada {
     final n = int.tryParse(_dias.text);
-    if (n == null || n <= 0 || n > 400) return null;
-    return ref.read(calendarioProcesalProvider).vencimiento(_notificacion, n, habiles: _habiles);
+    final maximo = _computo == Computo.meses ? 36 : 400;
+    if (n == null || n <= 0 || n > maximo) return null;
+    return computarPlazo(
+      ref.read(calendarioProcesalProvider),
+      _notificacion,
+      n,
+      _computo,
+      casilla: _casilla && _casillaAplicable,
+      judicial: _legal?.judicial ?? true,
+    );
+  }
+
+  void _elegirLegal(String? id) {
+    final legal = plazoLegal(id);
+    setState(() {
+      _legal = legal;
+      if (legal == null) return;
+      _dias.text = '${legal.cantidad}';
+      _computo = legal.computo;
+      final actual = _titulo.text.trim();
+      if (actual.isEmpty || actual == _tituloPropuesto) {
+        _titulo.text = legal.acto;
+        _tituloPropuesto = legal.acto;
+      }
+    });
+  }
+
+  /// Nota que queda en el plazo para saber de dónde sale la fecha.
+  String _nota(Computado c) {
+    final n = _dias.text;
+    final duracion = _legal?.duracion ??
+        switch (_computo) {
+          Computo.meses => n == '1' ? '1 mes' : '$n meses',
+          Computo.naturales => '$n días naturales',
+          Computo.habiles => '$n días hábiles',
+        };
+    final b = StringBuffer('Plazo: $duracion');
+    if (_legal != null) b.write(' (${_legal!.base})');
+    b.write('. ');
+    if (_casilla && _casillaAplicable) {
+      b.write('Ingresó a la casilla electrónica el ${fechaCorta(_notificacion)} '
+          'y surtió efecto el ${fechaCorta(c.efecto)}.');
+    } else {
+      b.write('Notificado el ${fechaCorta(_notificacion)}.');
+    }
+    return b.toString();
   }
 
   Future<void> _guardar() async {
     if (!_form.currentState!.validate()) return;
-    var dia = _calcular ? _calculada : _fecha;
+    final calculo = _calcular ? _calculada : null;
+    var dia = _calcular ? calculo?.vencimiento : _fecha;
     if (dia == null) return;
+    var descripcion = _descripcion.text.trim();
+    if (calculo != null) {
+      final nota = _nota(calculo);
+      if (!descripcion.contains(nota)) descripcion = descripcion.isEmpty ? nota : '$nota\n$descripcion';
+    }
     if (!_todoElDia) dia = DateTime(dia.year, dia.month, dia.day, _hora.hour, _hora.minute);
     setState(() => _guardando = true);
     final repo = ref.read(repoProvider);
@@ -82,7 +148,7 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
           responsableId: _responsable,
           todoElDia: _todoElDia,
           lugar: _lugar.text.trim(),
-          descripcion: _descripcion.text.trim(),
+          descripcion: descripcion,
           completado: p?.completado ?? false,
           avisoDias: _aviso,
           avisarCliente: _avisarCliente && _expediente != null,
@@ -105,6 +171,15 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
         .where((u) => u.activo)
         .toList();
     final calculada = _calcular ? _calculada : null;
+    final expediente = expedientes.where((e) => e.id == _expediente).firstOrNull;
+    final sugeridas = areasSugeridas(expediente);
+    final areas = <AreaPlazo>[
+      ...(_todasLasVias || sugeridas.isEmpty ? AreaPlazo.values : sugeridas),
+      // El plazo ya elegido sigue en la lista aunque cambie el expediente.
+      if (_legal != null && !_todasLasVias && sugeridas.isNotEmpty && !sugeridas.contains(_legal!.area))
+        _legal!.area,
+    ];
+    final cabecera = Theme.of(context).textTheme.labelSmall?.copyWith(color: t.tenue, fontWeight: FontWeight.w700);
 
     return DialogoFormulario(
       titulo: p == null ? 'Nuevo plazo o cita' : 'Editar',
@@ -162,9 +237,46 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
               const SizedBox(height: 8),
             ],
             if (_calcular) ...[
+              DropdownButtonFormField<String>(
+                key: ValueKey(areas.length),
+                initialValue: _legal?.id ?? '',
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: 'Plazo legal',
+                  helperText: _legal == null
+                      ? 'Elige lo que se notificó y se propone el plazo que fija la ley'
+                      : '${_legal!.duracion} · ${_legal!.base}',
+                  helperMaxLines: 2,
+                ),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('Otro: indico yo los días')),
+                  for (final area in areas) ...[
+                    DropdownMenuItem(
+                      enabled: false,
+                      value: 'area:${area.name}',
+                      child: Text(area.etiqueta.toUpperCase(), style: cabecera),
+                    ),
+                    for (final pl in plazosLegales.where((pl) => pl.area == area))
+                      DropdownMenuItem(
+                        value: pl.id,
+                        child: Text('${pl.acto} · ${pl.duracion}', overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                ],
+                onChanged: _elegirLegal,
+              ),
+              if (sugeridas.isNotEmpty && !_todasLasVias)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => setState(() => _todasLasVias = true),
+                    child: const Text('Ver los plazos de otras vías'),
+                  ),
+                ),
+              const SizedBox(height: 12),
               Rejilla(columnas: 3, children: [
                 CampoFecha(
-                  etiqueta: 'Notificado el',
+                  etiqueta: _casilla && _casillaAplicable ? 'Ingresó a la casilla el' : 'Notificado el',
                   valor: _notificacion,
                   onCambio: (d) => setState(() => _notificacion = d),
                 ),
@@ -172,20 +284,37 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
                   controller: _dias,
                   keyboardType: TextInputType.number,
                   inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: const InputDecoration(labelText: 'Plazo', suffixText: 'días'),
-                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                      labelText: 'Plazo', suffixText: _computo == Computo.meses ? 'meses' : 'días'),
+                  onChanged: (_) => setState(() {
+                    // Si se cambia el número, deja de ser el plazo legal tal cual.
+                    if (_legal != null && _dias.text != '${_legal!.cantidad}') _legal = null;
+                  }),
                 ),
-                DropdownButtonFormField<bool>(
-                  initialValue: _habiles,
+                DropdownButtonFormField<Computo>(
+                  key: ValueKey(_computo),
+                  initialValue: _computo,
                   decoration: const InputDecoration(labelText: 'Cómputo'),
-                  items: const [
-                    DropdownMenuItem(value: true, child: Text('Hábiles')),
-                    DropdownMenuItem(value: false, child: Text('Naturales')),
+                  items: [
+                    for (final c in Computo.values) DropdownMenuItem(value: c, child: Text(c.etiqueta)),
                   ],
-                  onChanged: (v) => setState(() => _habiles = v!),
+                  onChanged: (v) => setState(() {
+                    _computo = v!;
+                    if (_legal != null && _legal!.computo != v) _legal = null;
+                  }),
                 ),
               ]),
-              const SizedBox(height: 12),
+              if (_casillaAplicable)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _casilla,
+                  onChanged: (v) => setState(() => _casilla = v!),
+                  title: const Text('Notificada por casilla electrónica (SINOE)'),
+                  subtitle: const Text('Surte efecto el segundo día hábil siguiente al ingreso y el plazo '
+                      'corre desde el día siguiente (art. 155-C LOPJ)'),
+                ),
+              const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
@@ -194,16 +323,35 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: calculada == null
-                    ? Text('Indica un número de días válido.', style: TextStyle(color: t.alerta))
-                    : Text.rich(TextSpan(children: [
-                        const TextSpan(text: 'Último día: '),
-                        TextSpan(
-                            text: fechaLarga(calculada),
-                            style: const TextStyle(fontWeight: FontWeight.w700)),
-                        TextSpan(
-                            text: '  (${relativo(calculada)})',
-                            style: TextStyle(color: t.tenue)),
-                      ])),
+                    ? Text(
+                        _computo == Computo.meses
+                            ? 'Indica un número de meses válido (de 1 a 36).'
+                            : 'Indica un número de días válido (de 1 a 400).',
+                        style: TextStyle(color: t.alerta))
+                    : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        if (_casilla && _casillaAplicable)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text('Surte efecto el ${fechaLarga(calculada.efecto)}',
+                                style: TextStyle(color: t.tenue)),
+                          ),
+                        Text.rich(TextSpan(children: [
+                          const TextSpan(text: 'Último día: '),
+                          TextSpan(
+                              text: fechaLarga(calculada.vencimiento),
+                              style: const TextStyle(fontWeight: FontWeight.w700)),
+                          TextSpan(
+                              text: '  (${relativo(calculada.vencimiento)})',
+                              style: TextStyle(color: t.tenue)),
+                        ])),
+                        if (_legal?.nota != null) ...[
+                          const SizedBox(height: 6),
+                          Text(_legal!.nota!, style: TextStyle(color: t.tenue, fontSize: 13)),
+                        ],
+                        const SizedBox(height: 6),
+                        Text('Comprueba siempre el plazo que indique la resolución notificada.',
+                            style: TextStyle(color: t.tenue, fontSize: 12)),
+                      ]),
               ),
             ] else
               Rejilla(children: [

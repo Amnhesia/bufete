@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/config.dart';
 import '../../core/consulta.dart';
+import '../../core/descarga.dart';
 import '../../core/dias_habiles.dart';
 import '../../core/formato.dart';
 import '../../core/tema.dart';
@@ -10,6 +11,7 @@ import '../../data/modelos.dart';
 import '../../data/providers.dart';
 import '../../data/repositorio_demo.dart';
 import '../../widgets/comunes.dart';
+import 'copia_excel.dart';
 
 class AjustesPage extends ConsumerWidget {
   const AjustesPage({super.key});
@@ -26,6 +28,7 @@ class AjustesPage extends ConsumerWidget {
           builder: (Ajustes a) => _Despacho(a, editable: yo.esAdmin, key: ValueKey(a))),
       const SizedBox(height: 20),
       const _Consulta(),
+      if (yo.esAdmin) ...[const SizedBox(height: 20), const _Copia()],
       const SizedBox(height: 20),
       const _Historial(),
       if (repo is RepositorioDemo) ...[
@@ -51,6 +54,10 @@ class AjustesPage extends ConsumerWidget {
                 ref.invalidate(actividadProvider);
                 ref.invalidate(escritosProvider);
                 ref.invalidate(notificacionesProvider);
+                ref.invalidate(archivosProvider);
+                ref.invalidate(enlacesProvider);
+                ref.invalidate(actuacionesProvider);
+                ref.invalidate(ajustesProvider);
                 if (context.mounted) aviso(context, 'Datos de ejemplo restablecidos');
               },
               child: const Text('Restablecer'),
@@ -154,6 +161,7 @@ class _DespachoState extends ConsumerState<_Despacho> {
   late final List<DateTime> _festivos = [...widget.ajustes.festivos]..sort();
   late int _aviso = widget.ajustes.avisoDias;
   late bool _resumen = widget.ajustes.resumenSemanal;
+  late int _cej = widget.ajustes.cejDias;
 
   @override
   void dispose() {
@@ -177,6 +185,7 @@ class _DespachoState extends ConsumerState<_Despacho> {
             fuente: _fuente,
             tamano: _tamano,
             membreteId: widget.ajustes.membreteId,
+            cejDias: _cej,
           )),
       hecho: 'Ajustes guardados',
     );
@@ -312,7 +321,23 @@ class _DespachoState extends ConsumerState<_Despacho> {
             value: _resumen,
             onChanged: e ? (v) => setState(() => _resumen = v) : null,
             title: const Text('Agenda semanal'),
-            subtitle: const Text('Cada lunes, un correo a cada abogado con sus plazos de la semana'),
+            subtitle: const Text('Cada lunes, un correo a cada abogado con sus plazos de la semana '
+                'y los expedientes que toca revisar en el CEJ'),
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<int>(
+            initialValue: const [0, 3, 7, 15, 30].contains(_cej) ? _cej : 7,
+            decoration: const InputDecoration(
+                labelText: 'Revisar en el CEJ los expedientes judiciales',
+                helperText: 'Los que lleven más tiempo sin revisar aparecen en el inicio'),
+            items: const [
+              DropdownMenuItem(value: 3, child: Text('Cada 3 días')),
+              DropdownMenuItem(value: 7, child: Text('Cada semana')),
+              DropdownMenuItem(value: 15, child: Text('Cada 15 días')),
+              DropdownMenuItem(value: 30, child: Text('Cada mes')),
+              DropdownMenuItem(value: 0, child: Text('No recordar')),
+            ],
+            onChanged: e ? (v) => setState(() => _cej = v!) : null,
           ),
         ]),
       ),
@@ -467,6 +492,61 @@ class _ConsultaState extends ConsumerState<_Consulta> {
               ? const LinearProgressIndicator(minHeight: 2)
               : Text(_resultado!, style: TextStyle(fontSize: 13.5, color: t.tenue)),
         ],
+      ]),
+    );
+  }
+}
+
+/// Descarga de todos los datos en un Excel (solo administradores).
+class _Copia extends ConsumerStatefulWidget {
+  const _Copia();
+
+  @override
+  ConsumerState<_Copia> createState() => _CopiaState();
+}
+
+class _CopiaState extends ConsumerState<_Copia> {
+  bool _generando = false;
+
+  Future<void> _descargar() async {
+    setState(() => _generando = true);
+    final ahora = DateTime.now();
+    await intentar(context, () async {
+      final datos = await DatosCopia.leer(ref.read(repoProvider));
+      String dos(int n) => n.toString().padLeft(2, '0');
+      descargar(
+        'copia-${ahora.year}-${dos(ahora.month)}-${dos(ahora.day)}.xlsx',
+        copiaExcel(datos, fecha: ahora),
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+    });
+    if (mounted) setState(() => _generando = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tonos.of(context);
+    return Seccion(
+      titulo: 'Copia de seguridad',
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Todos los datos en un Excel, una hoja por apartado: expedientes, clientes, agenda, '
+                'actuaciones, horas, escritos, plantillas, archivos, usuarios y correos enviados.'),
+            const SizedBox(height: 4),
+            Text('Los documentos subidos no van dentro: la hoja «Archivos» los lista. Guarda la copia en un lugar '
+                'seguro, contiene datos personales de tus clientes.',
+                style: TextStyle(color: t.tenue, fontSize: 13)),
+          ]),
+        ),
+        const SizedBox(width: 16),
+        FilledButton.tonalIcon(
+          onPressed: _generando ? null : _descargar,
+          icon: _generando
+              ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.download_outlined, size: 18),
+          label: const Text('Descargar Excel'),
+        ),
       ]),
     );
   }

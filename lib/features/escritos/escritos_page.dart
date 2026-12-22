@@ -3,13 +3,16 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/formato.dart';
+import '../../core/importar_docx.dart';
 import '../../core/plantillas.dart';
+import '../../core/subida.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
 import '../../widgets/comunes.dart';
 import '../shell/buscador.dart' show normalizar;
 import 'membretes.dart';
+import 'plantilla_page.dart' show BorradorPlantilla;
 
 class EscritosPage extends ConsumerStatefulWidget {
   const EscritosPage({super.key});
@@ -34,6 +37,12 @@ class _EscritosPageState extends ConsumerState<EscritosPage> {
         subtitulo: 'Escritos, minutas, cartas notariales y solicitudes: elige un modelo, completa los datos '
             'y edítalo como en Word antes de descargarlo.',
         acciones: [
+          if (usuario.puedeEditarPlantillas)
+            OutlinedButton.icon(
+              onPressed: () => importarDesdeWord(context),
+              icon: const Icon(Icons.upload_file, size: 18),
+              label: const Text('Importar desde Word'),
+            ),
           if (usuario.puedeEditarPlantillas)
             OutlinedButton.icon(
               onPressed: () => context.go('/escritos/plantillas/nueva'),
@@ -177,5 +186,27 @@ class _TarjetaPlantilla extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Convierte un Word del estudio en una plantilla nueva (sin guardarla aún).
+Future<void> importarDesdeWord(BuildContext context) async {
+  final a = await elegirArchivo(aceptar: '.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  if (a == null || !context.mounted) return;
+  final nombre = a.nombre.toLowerCase();
+  if (nombre.endsWith('.doc')) {
+    aviso(context, 'Es un Word antiguo (.doc). Ábrelo en Word y usa «Guardar como» → Documento de Word (.docx).',
+        error: true);
+    return;
+  }
+  if (!nombre.endsWith('.docx')) {
+    aviso(context, 'Elige un documento de Word (.docx).', error: true);
+    return;
+  }
+  try {
+    final modelo = importarModelo(a.bytes);
+    context.go('/escritos/plantillas/nueva', extra: BorradorPlantilla(archivo: a.nombre, modelo: modelo));
+  } on ErrorImportacion catch (e) {
+    aviso(context, e.mensaje, error: true);
   }
 }

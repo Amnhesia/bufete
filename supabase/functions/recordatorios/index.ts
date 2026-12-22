@@ -3,7 +3,8 @@
 // - Al responsable de cada plazo: `aviso_dias` antes y el mismo día.
 // - Al cliente, si el plazo lo indica: con la misma antelación.
 // - Al responsable, el día siguiente a un vencimiento que nadie marcó como hecho.
-// - Los lunes, si está activado, la agenda de la semana a cada abogado.
+// - Los lunes, si está activado, la agenda de la semana a cada abogado, con
+//   los expedientes judiciales que llevan tiempo sin revisar en el CEJ.
 //
 // Cada envío lleva una clave única, así que relanzar la función el mismo día
 // no duplica correos.
@@ -42,6 +43,10 @@ interface Persona {
   avisos_correo: boolean;
   activo?: boolean;
 }
+// Número de expediente judicial: 00123-2026-0-1801-JR-CI-05.
+const NUMERO_JUDICIAL =
+  /\d{1,5}\s*-\s*\d{4}\s*-\s*\d{1,3}\s*-\s*\d{4}\s*-\s*[A-Za-z]{2}\s*-\s*[A-Za-z]{2}\s*-\s*\d{1,2}/;
+
 interface Fila {
   id: string;
   titulo: string;
@@ -160,26 +165,61 @@ Deno.serve(async (req) => {
   const esLunes =
     new Intl.DateTimeFormat("en-US", { timeZone: ZONA, weekday: "short" }).format(ahora) === "Mon";
   if (esLunes && ajustes?.resumen_semanal) {
-    const porPersona = new Map<string, { persona: Persona & { email: string }; lineas: string[] }>();
+    type Resumen = { persona: Persona & { email: string }; lineas: string[]; cej: string[] };
+    const porPersona = new Map<string, Resumen>();
+    const de = (r: Persona & { email: string }) => {
+      const item = porPersona.get(r.email) ?? { persona: r, lineas: [], cej: [] };
+      porPersona.set(r.email, item);
+      return item;
+    };
     for (const p of plazos) {
       const faltan = diasEntre(hoy, diaLocal(new Date(p.fecha)));
       if (faltan < 0 || faltan > 6 || !puedeRecibir(p.responsable)) continue;
-      const r = p.responsable;
-      const item = porPersona.get(r.email) ?? { persona: r, lineas: [] };
-      item.lineas.push(
+      de(p.responsable).lineas.push(
         `· ${fechaLarga(new Date(p.fecha), !p.todo_el_dia)} — ${p.titulo}` +
           (p.expediente ? ` (${p.expediente.referencia})` : ""),
       );
-      porPersona.set(r.email, item);
     }
-    for (const { persona, lineas } of porPersona.values()) {
+
+    // Expedientes judiciales en curso sin revisar en el CEJ desde hace cej_dias.
+    const cejDias = Number(ajustes.cej_dias ?? 7);
+    if (cejDias > 0) {
+      const { data: expedientes } = await db.from("expedientes")
+        .select(`referencia, titulo, autos, cej_revisado,
+          responsable:perfiles!expedientes_responsable_id_fkey(nombre, email, avisos_correo, activo)`)
+        .neq("estado", "archivado")
+        .not("autos", "is", null);
+      for (
+        const e of (expedientes ?? []) as unknown as {
+          referencia: string;
+          titulo: string;
+          autos: string;
+          cej_revisado: string | null;
+          responsable: Persona | null;
+        }[]
+      ) {
+        if (!NUMERO_JUDICIAL.test(e.autos) || !puedeRecibir(e.responsable)) continue;
+        const dias = e.cej_revisado ? diasEntre(diaLocal(new Date(e.cej_revisado)), hoy) : null;
+        if (dias !== null && dias < cejDias) continue;
+        de(e.responsable).cej.push(
+          `· ${e.autos} — ${e.titulo} (${dias === null ? "nunca revisado" : `hace ${dias} días`})`,
+        );
+      }
+    }
+
+    for (const { persona, lineas, cej } of porPersona.values()) {
+      const partes = [];
+      if (lineas.length) partes.push(`Esto es lo que tienes esta semana:\n\n${lineas.join("\n")}`);
+      if (cej.length) partes.push(`Por revisar en el CEJ:\n\n${cej.join("\n")}`);
+      const asunto = [
+        lineas.length ? `${lineas.length} ${lineas.length === 1 ? "plazo" : "plazos"}` : "",
+        cej.length ? `${cej.length} por revisar en el CEJ` : "",
+      ].filter(Boolean).join(" y ");
       await avisar(
         `semana:${persona.email}:${hoy}`,
         persona.email,
-        `Tu semana: ${lineas.length} ${lineas.length === 1 ? "plazo" : "plazos"}`,
-        `Buenos días, ${persona.nombre.split(" ")[0]}. Esto es lo que tienes esta semana:\n\n${
-          lineas.join("\n")
-        }`,
+        `Tu semana: ${asunto}`,
+        `Buenos días, ${persona.nombre.split(" ")[0]}. ${partes.join("\n\n")}${APP ? `\n\n${APP}` : ""}`,
       );
     }
   }
