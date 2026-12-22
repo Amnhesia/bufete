@@ -73,24 +73,40 @@ const _sufijos = {
   'estado_civil': 'Estado civil',
   'representante': 'Representante legal',
   'nacionalidad': 'Nacionalidad',
+  'partida_electrónica': 'Partida electrónica',
+  'partida_electronica': 'Partida electrónica',
+  'teléfono': 'Teléfono',
+  'telefono': 'Teléfono',
+  'correo': 'Correo',
+  'edad': 'Edad',
+  'cargo': 'Cargo',
 };
 
-/// Palabra completa; `\b` no reconoce las letras con tilde como parte de ella.
-RegExp _palabra(String p) => RegExp('(?<![\\p{L}\\p{N}])$p(?![\\p{L}\\p{N}])', unicode: true);
-
-final _correcciones = [
-  (_palabra('dni'), 'DNI'),
-  (_palabra('ruc'), 'RUC'),
-  (_palabra('n'), 'N°'),
-  (_palabra('ocupacion'), 'ocupación'),
-  (_palabra('razon social'), 'razón social'),
-];
+/// Siglas y palabras que en el nombre de un dato suelen ir sin tilde
+/// (`fecha_de_notificacion`), tal como deben leerse en el formulario.
+const _palabras = {
+  'dni': 'DNI', 'ruc': 'RUC', 'cej': 'CEJ', 'cts': 'CTS', 'cci': 'CCI', 'sinoe': 'SINOE', 'n': 'N°', 'nro': 'N°', //
+  'm2': 'm²', 'acusacion': 'acusación', 'anio': 'año', 'apelacion': 'apelación', 'area': 'área',
+  'articulo': 'artículo', 'calificacion': 'calificación', 'casacion': 'casación', 'categoria': 'categoría',
+  'cedula': 'cédula', 'codigo': 'código', 'conciliacion': 'conciliación', 'constitucion': 'constitución',
+  'conviccion': 'convicción', 'conyuge': 'cónyuge', 'credito': 'crédito', 'cuantia': 'cuantía', 'dia': 'día',
+  'dias': 'días', 'denominacion': 'denominación', 'descripcion': 'descripción', 'direccion': 'dirección',
+  'disposicion': 'disposición', 'ejecucion': 'ejecución', 'electronica': 'electrónica', 'fabricacion': 'fabricación',
+  'fiscalia': 'fiscalía', 'garantia': 'garantía', 'identificacion': 'identificación', 'imputacion': 'imputación',
+  'indemnizacion': 'indemnización', 'informacion': 'información', 'inscripcion': 'inscripción', 'interes': 'interés',
+  'investigacion': 'investigación', 'juridica': 'jurídica', 'liquidacion': 'liquidación', 'matricula': 'matrícula',
+  'mayusculas': 'mayúsculas', 'notaria': 'notaría', 'notificacion': 'notificación', 'numero': 'número',
+  'obligacion': 'obligación', 'ocupacion': 'ocupación', 'organo': 'órgano', 'otrosi': 'otrosí', 'pension': 'pensión',
+  'perimetro': 'perímetro', 'poliza': 'póliza', 'presentacion': 'presentación', 'pretension': 'pretensión',
+  'proxima': 'próxima', 'proximo': 'próximo', 'publico': 'público', 'razon': 'razón', 'region': 'región',
+  'regimen': 'régimen', 'relacion': 'relación', 'remuneracion': 'remuneración', 'reparacion': 'reparación',
+  'reprogramacion': 'reprogramación', 'resolucion': 'resolución', 'situacion': 'situación', 'suscripcion': 'suscripción',
+  'tasacion': 'tasación', 'telefono': 'teléfono', 'termino': 'término', 'titulo': 'título', 'ubicacion': 'ubicación',
+  'ultima': 'última', 'ultimo': 'último', 'vehiculo': 'vehículo', 'via': 'vía', 'victima': 'víctima',
+};
 
 String _legible(String clave) {
-  var texto = clave.replaceAll('_', ' ').trim();
-  for (final (patron, valor) in _correcciones) {
-    texto = texto.replaceAll(patron, valor);
-  }
+  final texto = clave.split('_').where((p) => p.isNotEmpty).map((p) => _palabras[p] ?? p).join(' ');
   if (texto.isEmpty) return texto;
   return texto[0].toUpperCase() + texto.substring(1);
 }

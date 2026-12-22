@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/consulta.dart';
+import '../../core/datos_plantilla.dart';
 import '../../core/descarga.dart';
 import '../../core/documento.dart';
 import '../../core/docx.dart';
@@ -44,10 +45,11 @@ class NuevoEscritoPage extends ConsumerWidget {
     final escritos = ref.watch(escritosProvider(null));
     final ajustes = ref.watch(ajustesProvider);
     final membretes = ref.watch(membretesProvider);
-    // Los datos automáticos salen de expedientes, clientes y usuarios: se
-    // espera a tenerlos para no dejar huecos al entrar por un enlace directo.
+    // Los datos automáticos salen de expedientes, clientes, usuarios y la
+    // agenda: se espera a tenerlos para no dejar huecos al entrar por un enlace
+    // directo.
     final listos = [plantillas, ajustes, membretes, ref.watch(expedientesProvider),
-        ref.watch(clientesProvider), ref.watch(usuariosProvider)].every((a) => a.hasValue);
+        ref.watch(clientesProvider), ref.watch(usuariosProvider), ref.watch(plazosProvider)].every((a) => a.hasValue);
     if (!listos || (escritoId != null && !escritos.hasValue)) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
@@ -255,6 +257,7 @@ class _RedactorState extends ConsumerState<_Redactor> {
       cliente: ref.read(clientesPorIdProvider)[e?.clienteId],
       abogado: ref.read(usuariosPorIdProvider)[e?.responsableId] ?? ref.read(usuarioProvider),
       ajustes: widget.ajustes,
+      plazos: ref.read(plazosProvider).value ?? const [],
     );
     _aplicando = true;
     for (final c in _campos) {
@@ -673,6 +676,7 @@ class _RedactorState extends ConsumerState<_Redactor> {
         child: _CampoDato(
           campo: c,
           etiqueta: corta ? c.etiquetaCorta : c.etiqueta,
+          ejemplo: c.automatico ? null : ejemploDe(c.clave),
           controller: _control(c.clave),
           foco: _foco(c.clave),
           onIdentidad: (r) => _identidadEncontrada(c, r),
@@ -833,16 +837,21 @@ class _CampoDato extends StatelessWidget {
     required this.controller,
     required this.foco,
     required this.onIdentidad,
+    this.ejemplo,
   });
 
   final CampoPlantilla campo;
   final String etiqueta;
+
+  /// Cómo suele escribirse el dato, como pista mientras está vacío.
+  final String? ejemplo;
   final TextEditingController controller;
   final FocusNode foco;
   final ValueChanged<Identidad> onIdentidad;
 
   @override
   Widget build(BuildContext context) {
+    final pista = ejemplo == null ? null : 'Ej.: $ejemplo';
     switch (campo.tipo) {
       case TipoCampo.fecha:
         return Focus(
@@ -859,7 +868,7 @@ class _CampoDato extends StatelessWidget {
           focusNode: foco,
           minLines: 3,
           maxLines: 10,
-          decoration: InputDecoration(labelText: etiqueta, alignLabelWithHint: true),
+          decoration: InputDecoration(labelText: etiqueta, alignLabelWithHint: true, hintText: pista, hintMaxLines: 2),
         );
       case TipoCampo.numero:
       case TipoCampo.moneda:
@@ -871,6 +880,7 @@ class _CampoDato extends StatelessWidget {
           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.,]'))],
           decoration: InputDecoration(
             labelText: etiqueta,
+            hintText: pista,
             prefixText: campo.tipo == TipoCampo.numero ? null : 'S/ ',
             helperText: campo.tipo == TipoCampo.letras ? 'Se escribe en letras en el documento' : null,
           ),
@@ -885,7 +895,11 @@ class _CampoDato extends StatelessWidget {
           onEncontrado: onIdentidad,
         );
       case TipoCampo.texto:
-        return TextField(controller: controller, focusNode: foco, decoration: InputDecoration(labelText: etiqueta));
+        return TextField(
+          controller: controller,
+          focusNode: foco,
+          decoration: InputDecoration(labelText: etiqueta, hintText: pista),
+        );
     }
   }
 }

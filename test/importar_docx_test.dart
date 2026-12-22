@@ -2,10 +2,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:bufete/core/datos_plantilla.dart';
 import 'package:bufete/core/documento.dart';
 import 'package:bufete/core/importar_docx.dart';
 import 'package:bufete/core/plantillas.dart';
-import 'package:bufete/features/escritos/contexto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
@@ -172,7 +172,21 @@ void main() {
     expect(textoDocx(b), 'Hola\n\n[NOMBRE]');
   });
 
-  test('los datos automáticos reconocidos existen en las plantillas', () {
-    expect(camposAutomaticosValidos, camposAutomaticos.keys.toSet());
+  test('los nombres conocidos pasan a ser datos automáticos', () {
+    final m = importarModelo(_docx([
+      _p(_r('[CORTE SUPERIOR]')),
+      _p(_r('[expediente.honorarios_letras]')),
+      _p(_r('[LUGAR Y FECHA]')),
+      _p(_r('[DNI DEL CLIENTE]')),
+    ].join()));
+    expect(m.cuerpo.split('\n'), [
+      '<< {{expediente.corte_superior}}',
+      '<< {{expediente.honorarios_letras}}',
+      '<< {{fecha.lugar_y_fecha}}',
+      '<< {{cliente.documento}}',
+    ]);
+    for (final c in camposDe(m.cuerpo)) {
+      expect(camposAutomaticos, contains(c.clave));
+    }
   });
 }

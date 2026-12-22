@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
+import 'datos_plantilla.dart';
 import 'membrete_docx.dart' show ErrorMembrete, abrirDocx;
 import 'plantillas.dart';
 
@@ -544,6 +545,19 @@ const _automaticos = {
   'registro_cal': 'abogado.colegiatura',
   'casilla_electronica': 'abogado.casilla',
   'domicilio_procesal': 'estudio.domicilio_procesal',
+  'dni_del_cliente': 'cliente.documento',
+  'dni_cliente': 'cliente.documento',
+  'ruc_del_cliente': 'cliente.documento',
+  'ruc_cliente': 'cliente.documento',
+  'telefono_del_cliente': 'cliente.telefono',
+  'correo_del_cliente': 'cliente.email',
+  'corte_superior': 'expediente.corte_superior',
+  'corte_superior_de_justicia': 'expediente.corte_superior',
+  'casilla': 'abogado.casilla',
+  'casilla_sinoe': 'abogado.casilla',
+  'abogado_patrocinante': 'abogado.nombre',
+  'nombre_del_estudio': 'estudio.nombre',
+  'lugar_y_fecha': 'fecha.lugar_y_fecha',
 };
 
 /// Nombre de dato a partir del texto del marcador: `NOMBRE DEL CLIENTE` →
@@ -551,7 +565,7 @@ const _automaticos = {
 /// Null si no queda nada utilizable.
 String? _clave(String texto) {
   final ya = texto.trim();
-  if (camposAutomaticosValidos.contains(ya)) return ya;
+  if (camposAutomaticos.containsKey(ya)) return ya;
   final c = nombreDeDato(ya);
   return c == null ? null : _automaticos[c] ?? c;
 }
@@ -566,16 +580,6 @@ String? nombreDeDato(String texto) {
   if (c.length > 40) c = c.substring(0, 40).replaceAll(RegExp(r'_+$'), '');
   return c;
 }
-
-/// Claves con punto que ya son datos automáticos (se conservan tal cual).
-const camposAutomaticosValidos = {
-  'cliente.nombre', 'cliente.generales', 'cliente.identificacion', 'cliente.documento', 'cliente.domicilio',
-  'cliente.ocupacion', 'cliente.estado_civil', 'cliente.representante', 'cliente.email', 'cliente.telefono',
-  'expediente.numero', 'expediente.juzgado', 'expediente.especialista', 'expediente.proceso',
-  'expediente.pretension', 'expediente.contraparte', 'expediente.referencia', 'expediente.honorarios',
-  'abogado.nombre', 'abogado.colegiatura', 'abogado.casilla', 'estudio.nombre', 'estudio.ciudad',
-  'estudio.domicilio_procesal',
-};
 
 /// Tipo que se deduce del nombre: `vendedor_dni` → `:dni`.
 String _tipoPorClave(String clave) {

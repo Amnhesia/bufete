@@ -2,13 +2,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/datos_plantilla.dart';
 import '../../core/importar_docx.dart';
 import '../../core/plantillas.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
 import '../../widgets/comunes.dart';
-import 'contexto.dart';
+import 'panel_datos.dart';
 
 /// Plantilla nueva a partir de un Word del estudio.
 class BorradorPlantilla {
@@ -111,11 +112,15 @@ class _EditorState extends ConsumerState<_Editor> {
     super.dispose();
   }
 
-  void _insertar(String marcador) {
+  void _insertar(String marcador, {bool lineaPropia = false}) {
     final sel = _cuerpo.selection;
     final texto = _cuerpo.text;
     final inicio = sel.isValid ? sel.start : texto.length;
     final fin = sel.isValid ? sel.end : texto.length;
+    if (lineaPropia) {
+      if (inicio > 0 && texto[inicio - 1] != '\n') marcador = '\n$marcador';
+      if (fin < texto.length && texto[fin] != '\n') marcador = '$marcador\n';
+    }
     _cuerpo.value = TextEditingValue(
       text: texto.replaceRange(inicio, fin, marcador),
       selection: TextSelection.collapsed(offset: inicio + marcador.length),
@@ -197,21 +202,7 @@ class _EditorState extends ConsumerState<_Editor> {
               ]),
       ),
       const SizedBox(height: 20),
-      Seccion(
-        titulo: 'Insertar dato automático',
-        relleno: false,
-        child: Column(children: [
-          for (final e in camposAutomaticos.entries)
-            ListTile(
-              dense: true,
-              visualDensity: VisualDensity.compact,
-              title: Text(e.value),
-              subtitle: Text('{{${e.key}}}', style: TextStyle(color: t.tenue, fontSize: 12)),
-              trailing: const Icon(Icons.add, size: 16),
-              onTap: () => _insertar('{{${e.key}}}'),
-            ),
-        ]),
-      ),
+      PanelDatos(onInsertar: _insertar),
       const SizedBox(height: 20),
       Seccion(
         titulo: 'Cómo funciona',
@@ -221,12 +212,14 @@ class _EditorState extends ConsumerState<_Editor> {
             'Cada {{dato}} se convierte en un campo del formulario al redactar. '
             'Los datos con punto se rellenan solos desde el expediente.\n\n'
             'Tipo tras dos puntos:\n'
-            '{{fecha_audiencia:fecha}} → 12 de marzo de 2027\n'
+            '{{fecha_de_audiencia:fecha}} → 12 de marzo de 2027\n'
             '{{monto:moneda}} → 3,250.00\n'
-            '{{monto_letras:letras}} → TRES MIL DOSCIENTOS CINCUENTA Y 00/100 SOLES\n'
+            '{{monto:letras}} → TRES MIL DOSCIENTOS CINCUENTA Y 00/100 SOLES\n'
             '{{vendedor_dni:dni}} → consulta RENIEC y rellena {{vendedor_nombre}}\n'
             '{{empresa_ruc:ruc}} → consulta SUNAT y rellena {{empresa_razon_social}} y {{empresa_domicilio}}\n'
-            '{{dias:numero}}, {{hechos:parrafo}}\n\n'
+            '{{plazo_en_días:numero}}, {{hechos:parrafo}}\n\n'
+            'Un mismo dato puede ir con varios tipos: {{monto:moneda}} y {{monto:letras}} '
+            'se rellenan con una sola casilla.\n\n'
             'Formato al inicio de línea:\n'
             '>> derecha (sumilla)   ^^ centrado   << izquierda   - viñeta\n'
             'Dentro del texto: **negrita** y ++subrayado++.',
@@ -406,8 +399,12 @@ class _DialogoDatoState extends State<_DialogoDato> {
             decoration: const InputDecoration(labelText: 'Origen del dato'),
             items: [
               const DropdownMenuItem(value: null, child: Text('Lo escribe quien redacta')),
-              for (final e in camposAutomaticos.entries)
-                DropdownMenuItem(value: e.key, child: Text('Automático: ${e.value}', overflow: TextOverflow.ellipsis)),
+              for (final g in gruposAutomaticos)
+                for (final d in g.datos)
+                  DropdownMenuItem(
+                    value: d.marcador,
+                    child: Text('${g.titulo}: ${d.descripcion}', overflow: TextOverflow.ellipsis),
+                  ),
             ],
             onChanged: (v) => setState(() => _automatico = v),
           ),
@@ -417,17 +414,23 @@ class _DialogoDatoState extends State<_DialogoDato> {
               TextFormField(
                 controller: _nombre,
                 autofocus: true,
+                // Un nombre del catálogo trae su tipo: «fecha_de_audiencia» es una fecha.
+                onChanged: (n) {
+                  final d = datoDelCatalogo(n.trim());
+                  if (d != null && d.tipo != _tipo) setState(() => _tipo = d.tipo);
+                },
                 decoration: const InputDecoration(labelText: 'Nombre del dato', hintText: 'vendedor_nombre'),
                 validator: (v) {
                   final n = v?.trim() ?? '';
                   if (n.isEmpty) return 'Obligatorio';
-                  if (!RegExp(r'^[a-zñ][a-zñ0-9_]*$').hasMatch(n)) {
+                  if (!RegExp(r'^[a-zñáéíóúü][a-zñáéíóúü0-9_]*$').hasMatch(n)) {
                     return 'Solo minúsculas, números y guion bajo${nombreDeDato(n) == null ? '' : ': ${nombreDeDato(n)}'}';
                   }
                   return null;
                 },
               ),
               DropdownButtonFormField<TipoCampo>(
+                key: ValueKey(_tipo),
                 initialValue: _tipo,
                 decoration: const InputDecoration(labelText: 'Tipo'),
                 items: [
