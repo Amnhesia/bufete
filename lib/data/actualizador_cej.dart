@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/archivos.dart';
 import '../core/cej.dart';
 import '../core/identidad_cej.dart';
 import 'modelos.dart';
@@ -106,6 +107,9 @@ class CambiosCej {
   /// Archivos que siguen en el CEJ: no cabían en esta vez o se dejaron.
   int sinTraer = 0;
 
+  /// La persona desmarcó traer los archivos.
+  bool sinPedir = false;
+
   /// Actuados que dicen «Descargar» con un enlace que no se reconoce.
   int sinReconocer = 0;
 
@@ -116,16 +120,20 @@ class CambiosCej {
 }
 
 /// Extensión según el contenido: el CEJ no siempre dice qué archivo entrega.
-String? extensionPorContenido(Uint8List b) {
+/// Si no se reconoce, o es un ZIP (como los .docx y .xlsx), vale la del
+/// [nombre] que le puso el CEJ, si se admite.
+String? extensionPorContenido(Uint8List b, [String nombre = '']) {
+  final suya = tipoMime(nombre) == null ? null : extensionDe(nombre);
   bool empieza(List<int> firma) =>
       b.length >= firma.length && [for (var i = 0; i < firma.length; i++) b[i] == firma[i]].every((x) => x);
-  if (empieza(const [0x25, 0x50, 0x44, 0x46])) return 'pdf';
-  if (empieza(const [0x50, 0x4B, 0x03, 0x04])) return 'docx';
-  if (empieza(const [0xD0, 0xCF, 0x11, 0xE0])) return 'doc';
+  // Un PDF puede traer algo delante.
+  if (latin1.decode(b.length > 1024 ? Uint8List.sublistView(b, 0, 1024) : b).contains('%PDF-')) return 'pdf';
+  if (empieza(const [0x50, 0x4B, 0x03, 0x04])) return suya ?? 'docx';
+  if (empieza(const [0xD0, 0xCF, 0x11, 0xE0])) return suya == 'xls' ? 'xls' : 'doc';
   if (empieza(const [0x7B, 0x5C, 0x72, 0x74, 0x66])) return 'rtf';
   if (empieza(const [0xFF, 0xD8, 0xFF])) return 'jpg';
   if (empieza(const [0x89, 0x50, 0x4E, 0x47])) return 'png';
-  return null;
+  return b.isEmpty ? null : suya;
 }
 
 /// Actualiza desde el CEJ uno o varios expedientes, de uno en uno.
@@ -412,7 +420,12 @@ class ActualizadorCej extends ChangeNotifier {
     }
     if (_cerrado || id != _id) return;
     alGuardar?.call(e);
-    if (!conDocumentos || faltan.isEmpty) return _terminarActual();
+    if (!conDocumentos || faltan.isEmpty) {
+      cambios
+        ..sinTraer = faltan.length
+        ..sinPedir = faltan.isNotEmpty;
+      return _terminarActual();
+    }
     _pedidos = {for (final f in faltan.take(maximo)) d.documentoDe(f.$2)!: f};
     cambios.sinTraer = faltan.length - _pedidos.length;
     documentosPedidos = _pedidos.length;
@@ -433,7 +446,7 @@ class ActualizadorCej extends ChangeNotifier {
       final datos = m['datos'] as String?;
       if (datos == null) throw ErrorDatos('${m['error'] ?? 'el CEJ no entregó el archivo'}');
       final bytes = base64Decode(datos);
-      final ext = extensionPorContenido(bytes);
+      final ext = extensionPorContenido(bytes, m['nombre'] as String? ?? '');
       if (ext == null) throw const ErrorDatos('el CEJ entregó un archivo de tipo desconocido');
       final archivo = await repo.subirArchivo(
         expedienteId: cambios.expediente.id,
@@ -456,6 +469,7 @@ class ActualizadorCej extends ChangeNotifier {
         '${e is ErrorDatos ? e.mensaje : 'no se pudo guardar'}',
       );
       await repo.marcarArchivoCej(acto.id, ArchivoEnCej.fallido).catchError((Object _) {});
+      alGuardar?.call(cambios.expediente);
       if (_seguidos >= _fallosSeguidos && _pedidos.isNotEmpty) {
         cambios.fallidos.add('Fallaron $_seguidos seguidos y no se pidieron más.');
         return _terminarActual();

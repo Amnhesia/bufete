@@ -81,6 +81,7 @@ void main() {
     bool conDocumentos = true,
     bool dejarAbierta = false,
     IdentidadCej? Function()? identidad,
+    ValueChanged<Expediente>? alGuardar,
   }) {
     final a = ActualizadorCej(
       canal: canal,
@@ -90,6 +91,7 @@ void main() {
       conDocumentos: conDocumentos,
       dejarAbierta: dejarAbierta,
       identidad: identidad,
+      alGuardar: alGuardar,
     )..iniciar();
     addTearDown(a.dispose);
     return a;
@@ -492,6 +494,27 @@ void main() {
     expect((await acto('AUTO')).documento, isNull);
   });
 
+  test('un archivo que falla también refresca la pantalla', () async {
+    var avisos = 0;
+    actualizar(['e1'], alGuardar: (_) => avisos++);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    final antes = avisos;
+    final pedidos = (canal.enviados.last['indices'] as List).cast<int>();
+    canal.responder({'tipo': 'documento', 'indice': pedidos.first, 'error': 'no salió'});
+    await reposo();
+    expect(avisos, antes + 1);
+  });
+
+  test('si se desmarca traer los archivos, se dice cuántos quedaron', () async {
+    final a = actualizar(['e1'], conDocumentos: false);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    final c = a.resultados.single;
+    expect((c.sinTraer, c.sinPedir), (2, true));
+    expect(canal.tipos.last, 'cerrar');
+  });
+
   test('los datos de identidad se ponen solos si están guardados', () async {
     IdentidadCej? datos;
     final a = actualizar(['e1'], identidad: () => datos);
@@ -547,6 +570,12 @@ void main() {
     expect(extensionPorContenido(b([0xD0, 0xCF, 0x11, 0xE0, 1])), 'doc');
     expect(extensionPorContenido(utf8.encode('<html>')), isNull);
     expect(extensionPorContenido(b([])), isNull);
+    expect(extensionPorContenido(b([]), 'res.doc'), isNull);
+    expect(extensionPorContenido(utf8.encode('\n\n%PDF-1.4'), 'res.doc'), 'pdf', reason: 'manda el contenido');
+    expect(extensionPorContenido(utf8.encode('<html xmlns:w="word">'), 'res_1.DOC'), 'doc');
+    expect(extensionPorContenido(utf8.encode('MZ'), 'virus.exe'), isNull);
+    expect(extensionPorContenido(b([0x50, 0x4B, 3, 4]), 'cuadro.xlsx'), 'xlsx');
+    expect(extensionPorContenido(b([0x50, 0x4B, 3, 4]), 'cuadro.zip'), 'docx');
     expect(
       nombreDocumentoCej(MovimientoCej(fecha: DateTime(2026, 1, 9), resolucion: 'Resolución 5'), 'pdf'),
       '2026-01-09 Resolución 5 Documento.pdf',

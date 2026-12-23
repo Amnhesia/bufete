@@ -377,7 +377,7 @@ class _Resultado extends StatelessWidget {
           Text(
             lista.any((c) => c.aMano)
                 ? 'La ventana del CEJ sigue abierta en este expediente: baja ahí con «Descargar» lo que no llegó y '
-                      'súbelo en la pestaña «Archivos».'
+                      'súbelo con «Adjuntar» en su actuado, dentro del historial.'
                 : 'La ventana del CEJ sigue abierta en este expediente.',
             style: TextStyle(color: t.tenue),
           ),
@@ -533,7 +533,7 @@ class _Faltantes extends StatelessWidget {
       ...c.fallidos,
       if (c.sinTraer > 0)
         '${c.sinTraer == 1 ? 'Quedó 1 archivo' : 'Quedaron ${c.sinTraer} archivos'} por traer. '
-            'Pulsa «Actualizar» otra vez para seguir.',
+            '${c.sinPedir ? 'Pulsa «Actualizar» y marca «Traer también los archivos que falten».' : 'Pulsa «Actualizar» otra vez para seguir.'}',
     ];
     if (lineas.isEmpty) return const SizedBox.shrink();
     final color = Tonos.of(context).aviso;

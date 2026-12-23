@@ -368,13 +368,35 @@
     return e.display !== 'none' && e.visibility === getComputedStyle(panel).visibility && el.ariaHidden !== 'true' && !/nid=falso/i.test(el.href ?? '');
   };
 
-  /// El enlace «Descargar» que ve la persona en el recuadro del movimiento.
-  const enlace = (panel) =>
-    $$('a.aDescarg[href], a[href*="documentoD."]', panel).find((a) => aLaVista(a, panel) && new URL(a.href, location.href).origin === location.origin);
+  /// El «Descargar» que ve la persona en el recuadro del movimiento: casi
+  /// siempre un enlace; si no, el botón que haga sus veces.
+  const descarga = (panel) =>
+    $$('a.aDescarg[href], a[href*="documentoD."]', panel).find((a) => aLaVista(a, panel)) ??
+    $$('a, button, input[type=button], input[type=submit], input[type=image]', panel).find(
+      (el) => [el.textContent, el.value, el.title, el.ariaLabel, el.alt].some((t) => /^descargar/i.test(limpio(t))) && aLaVista(el, panel),
+    );
+
+  /// Lo que pide ese botón al CEJ: { url, cuerpo }. Nulo si no se reconoce.
+  function pedido(el) {
+    const propia = (url) => (url && new URL(url, location.href).origin === location.origin ? new URL(url, location.href).href : null);
+    if (!el) return null;
+    // La dirección puede ir en el enlace o dentro de lo que ejecuta el botón.
+    const escrita = [...el.attributes].map((a) => /[^"'()\s]*documento\w*\.html\?[^"'()\s]+/i.exec(a.value)?.[0]).find(Boolean);
+    const url = propia(escrita ?? (/^https?:$/.test(el.protocol ?? '') && !/#$/.test(el.href) ? el.href : null));
+    if (url) return { url };
+    const f = el.form;
+    if (!f || !propia(f.action) || !f.closest(esPanel)) return null;
+    const cuerpo = new URLSearchParams(new FormData(f));
+    if (el.name) cuerpo.append(el.name, el.value);
+    if (f.method === 'post') return { url: propia(f.action), cuerpo };
+    const destino = new URL(f.action);
+    destino.search = cuerpo;
+    return { url: destino.href };
+  }
+  const enlace = (panel) => pedido(descarga(panel));
 
   /// El recuadro dice «Descargar», pero no se reconoce adónde lleva.
-  const sinReconocer = (panel) =>
-    !enlace(panel) && $$('a, button, input', panel).some((el) => /^descargar/i.test(limpio(el.textContent || el.value || el.title)) && aLaVista(el, panel));
+  const sinReconocer = (panel) => Boolean(descarga(panel)) && !enlace(panel);
 
   const esDetalle = () => paneles().length > 0 || (/reporte de expediente/i.test(document.body?.innerText ?? '') && !resultados().length);
 
@@ -412,35 +434,85 @@
   /// Un motivo que no cambia por pedirlo otra vez.
   const definitivo = (texto) => Object.assign(new Error(texto), { definitivo: true });
 
-  async function bajar(direccion, saltos = 1) {
-    const r = await fetch(direccion, { credentials: 'include', signal: AbortSignal.timeout(60000) });
+  /// Si es un PDF, un Word o una imagen, por cómo empieza.
+  async function esArchivo(blob) {
+    const inicio = String.fromCharCode(...new Uint8Array(await blob.slice(0, 1024).arrayBuffer()));
+    return inicio.includes('%PDF-') || /^(\xD0\xCF\x11\xE0|PK\x03\x04|\s*\{\\rtf|\xFF\xD8\xFF|\x89PNG)/.test(inicio);
+  }
+
+  function nombreEn(cabecera) {
+    const largo = /filename\*\s*=\s*[\w-]*'[^']*'([^;]+)/i.exec(cabecera)?.[1];
+    if (!largo) return /filename\s*=\s*"?([^";]+)/i.exec(cabecera)?.[1].trim() ?? '';
+    try {
+      return decodeURIComponent(largo.trim());
+    } catch {
+      return largo.trim();
+    }
+  }
+
+  /// Dónde está el documento cuando el CEJ responde con una página que lo muestra.
+  function dentroDe(html, base) {
+    const el = html.querySelector('iframe[src], embed[src], object[data], frame[src]');
+    const salto = html.querySelector('meta[http-equiv=refresh i]')?.content.split(/url\s*=\s*/i)[1];
+    const ruta = el?.getAttribute('src') ?? el?.getAttribute('data') ?? salto?.replace(/^['"]|['"]$/g, '');
+    if (!ruta) return null;
+    const destino = new URL(ruta, base);
+    return destino.origin === location.origin || destino.protocol === 'data:' ? destino.href : null;
+  }
+
+  async function bajar({ url, cuerpo }, saltos = 2) {
+    const r = await fetch(url, { method: cuerpo ? 'POST' : 'GET', body: cuerpo, credentials: 'include', signal: AbortSignal.timeout(60000) });
     if (r.status === 403 || r.status === 429) throw definitivo(`el CEJ no dejó descargarlo (${r.status})`);
     if (!r.ok) throw new Error(`el CEJ respondió ${r.status}`);
     const blob = await r.blob();
-    if (/text\/html/i.test(r.headers.get('content-type') ?? blob.type)) {
-      // A veces el enlace lleva a una página que muestra el documento.
-      const html = new DOMParser().parseFromString(await blob.text(), 'text/html');
-      const visor = html.querySelector('iframe[src], embed[src], object[data]');
-      const destino = visor && new URL(visor.getAttribute('src') ?? visor.getAttribute('data'), r.url);
-      if (saltos && destino?.origin === location.origin) return bajar(destino.href, saltos - 1);
-      html.querySelectorAll('script, style, noscript').forEach((n) => n.remove());
-      const dice = limpio(html.body?.textContent || html.title).slice(0, 90);
-      throw new Error(dice ? `en vez del archivo, el CEJ respondió «${dice}»` : 'el CEJ no entregó el archivo');
+    const adjunto = r.headers.get('content-disposition') ?? '';
+    // Manda lo que trae, no la etiqueta: un PDF puede venir marcado como página.
+    if (!/attachment|filename/i.test(adjunto) && !(await esArchivo(blob))) {
+      const texto = await blob.text();
+      if (/text\/html/i.test(r.headers.get('content-type') ?? '') || /^\s*<(!doctype|html|head|body|script|meta)/i.test(texto)) {
+        const html = new DOMParser().parseFromString(texto, 'text/html');
+        const destino = saltos && dentroDe(html, r.url);
+        if (destino) return bajar({ url: destino }, saltos - 1);
+        html.querySelectorAll('script, style, noscript').forEach((n) => n.remove());
+        const dice = limpio(html.body?.textContent || html.title).slice(0, 90);
+        throw new Error(dice ? `en vez del archivo, el CEJ respondió «${dice}»` : 'el CEJ respondió con una página vacía');
+      }
     }
     if (!blob.size) throw new Error('el archivo está vacío');
     if (blob.size > MAXIMO) throw definitivo('el archivo pesa más de 25 MB');
-    return blob;
+    return { blob, nombre: nombreEn(adjunto) };
   }
 
   /// Un fallo suelto suele ser pasajero: se pide una vez más.
-  async function traer(direccion) {
+  async function traer(que) {
     try {
-      return await bajar(direccion);
+      return await bajar(que);
     } catch (e) {
       if (e.definitivo) throw e;
       await dormir(2500);
-      return bajar(direccion);
+      return bajar(que);
     }
+  }
+
+  /// Pulsa «Descargar» en cada recuadro, como haría la persona: los archivos
+  /// van a la carpeta de descargas del navegador.
+  async function pulsarUnoAUno(indices) {
+    const marco = document.createElement('iframe');
+    marco.name = 'bufete-descargas';
+    marco.hidden = true;
+    document.body.append(marco);
+    for (const [n, indice] of indices.entries()) {
+      if (n) await dormir(2000);
+      decir(`Descargando ${n + 1} de ${indices.length} a tu computadora… Si el navegador pregunta, permite varias descargas.`);
+      const el = descarga(recuadros[indice]);
+      // En un marco aparte: si el CEJ contesta con una página, esta no se pierde.
+      const destino = el?.form ?? el;
+      const antes = destino?.target;
+      if (destino) destino.target = marco.name;
+      el?.click();
+      if (destino) destino.target = antes;
+    }
+    decir('Revisa tu carpeta de descargas. Lo que haya bajado, súbelo en Bufete con «Adjuntar» en su actuado.');
   }
 
   let descargando = false;
@@ -449,29 +521,33 @@
     if (descargando) return;
     descargando = true;
     parar = false;
-    let traidos = 0;
+    const faltan = new Set(indices);
     for (const [n, indice] of indices.entries()) {
       if (n) await dormir(1000);
       if (parar) break;
       decir(`Trayendo el archivo ${n + 1} de ${indices.length}… No cierres esta ventana.`);
       try {
-        const a = recuadros[indice] && enlace(recuadros[indice]);
-        if (!a) throw new Error('el enlace ya no está');
-        const datos = await aBase64(await traer(a.href));
+        const que = recuadros[indice] && enlace(recuadros[indice]);
+        if (!que) throw new Error('el enlace ya no está');
+        const { blob, nombre } = await traer(que);
+        const datos = await aBase64(blob);
         if (parar) break;
-        traidos++;
-        await avisar('documento', { indice, datos });
+        faltan.delete(indice);
+        await avisar('documento', { indice, datos, nombre });
       } catch (e) {
-        const lento = e?.name === 'TimeoutError' || e?.name === 'AbortError';
-        await avisar('documento', { indice, error: lento ? 'el CEJ tardó demasiado' : String(e?.message ?? e) });
+        const motivo =
+          { TimeoutError: 'el CEJ tardó demasiado', AbortError: 'el CEJ tardó demasiado', TypeError: 'el navegador no pudo leer la respuesta del CEJ' }[e?.name] ??
+          String(e?.message ?? e);
+        await avisar('documento', { indice, error: motivo });
       }
     }
     descargando = false;
-    decir(
-      traidos === indices.length
-        ? 'Listo. Los movimientos ya están en Bufete.'
-        : `Los movimientos ya están en Bufete. Archivos traídos: ${traidos} de ${indices.length}. Los demás puedes bajarlos aquí con «Descargar».`,
-    );
+    if (!faltan.size) decir('Listo. Los movimientos ya están en Bufete.');
+    else {
+      decir(`Los movimientos ya están en Bufete. Archivos traídos: ${indices.length - faltan.size} de ${indices.length}.`, {
+        accion: { texto: 'Descargar los que faltan a mi computadora', hacer: () => pulsarUnoAUno([...faltan]) },
+      });
+    }
     await avisar('documentos_fin');
   }
 

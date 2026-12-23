@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/archivos.dart';
+import '../../core/subida.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
@@ -59,11 +60,7 @@ class ResumenArchivos extends StatelessWidget {
         runSpacing: 8,
         children: [
           ChoiceChip(label: Text('Todo (${actos.length})'), selected: !filtrado, onSelected: (_) => alFiltrar(false)),
-          ChoiceChip(
-            label: Text('Con archivo ($conArchivo)'),
-            selected: filtrado,
-            onSelected: (_) => alFiltrar(true),
-          ),
+          ChoiceChip(label: Text('Con archivo ($conArchivo)'), selected: filtrado, onSelected: (_) => alFiltrar(true)),
         ],
       );
     } else {
@@ -111,12 +108,16 @@ class ArchivosActuado extends ConsumerWidget {
           if (suyos.isEmpty)
             ...switch (acto.documento!) {
               ArchivoEnCej.ninguno => const [],
-              ArchivoEnCej.pendiente => [Text('Tiene un archivo en el CEJ, aún sin traer.', style: nota)],
+              ArchivoEnCej.pendiente => [
+                Text('Tiene un archivo en el CEJ, aún sin traer.', style: nota),
+                _Adjuntar(acto),
+              ],
               ArchivoEnCej.fallido => [
                 Text(
                   'No se pudo traer su archivo del CEJ. Se pedirá otra vez al actualizar.',
                   style: nota.copyWith(color: t.aviso),
                 ),
+                _Adjuntar(acto),
               ],
               ArchivoEnCej.traido => [
                 Text('Se borró el archivo que vino del CEJ.', style: nota),
@@ -137,4 +138,37 @@ class ArchivosActuado extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Pone en el actuado un archivo que la persona bajó por su cuenta.
+class _Adjuntar extends ConsumerWidget {
+  const _Adjuntar(this.acto);
+
+  final Actuacion acto;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => TextButton.icon(
+    onPressed: () async {
+      final elegido = await elegirArchivo(aceptar: extensionesAceptadas);
+      if (elegido == null || !context.mounted) return;
+      final repo = ref.read(repoProvider);
+      await intentar(context, () async {
+        await repo.subirArchivo(
+          expedienteId: acto.expedienteId,
+          nombre: elegido.nombre,
+          bytes: elegido.bytes,
+          categoria: acto.texto.startsWith('CEJ · ESCRITO') ? CategoriaArchivo.escrito : CategoriaArchivo.resolucion,
+          fecha: acto.fecha,
+          actuacionId: acto.id,
+        );
+        await repo.marcarArchivoCej(acto.id, ArchivoEnCej.traido);
+      }, hecho: 'Archivo guardado en su actuado');
+      ref
+        ..invalidate(archivosProvider(acto.expedienteId))
+        ..invalidate(archivosProvider(null))
+        ..invalidate(actuacionesProvider(acto.expedienteId));
+    },
+    icon: const Icon(Icons.attach_file, size: 16),
+    label: const Text('Adjuntar'),
+  );
 }

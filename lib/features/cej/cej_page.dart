@@ -197,7 +197,7 @@ class _ComoRevisar extends ConsumerWidget {
               Text(
                 version == null
                     ? 'Hace falta una sola vez, en la computadora donde trabajas.'
-                    : 'Tienes la versión $version. La $versionComplemento espera cuando el CEJ apaga «Consultar» y consulta sola en cuanto puede.',
+                    : 'Tienes la versión $version. La $versionComplemento trae archivos que la anterior no reconocía.',
                 style: TextStyle(color: t.tenue, fontSize: 13),
               ),
             ],
