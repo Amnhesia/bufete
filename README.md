@@ -19,7 +19,7 @@ Hecha con Flutter (web) y Supabase (Postgres, autenticación y funciones).
 - **Membretes y marcas de agua.** Se sube un Word en blanco con el membrete, el pie o la marca de agua ya puestos y queda como modelo. Al redactar se elige qué membrete usar; el Word descargado conserva la cabecera, el pie, la marca de agua y los márgenes del original, y la vista previa y el PDF los reproducen.
 - **Consulta de DNI y RUC.** Con la API de RomSystems, al escribir un DNI se rellenan nombres y apellidos; con un RUC, la razón social y el domicilio fiscal (y se avisa si el contribuyente está de baja o no habido). Ocupación, estado civil y domicilio real se escriben a mano. Funciona en la ficha del cliente y en cada DNI o RUC de las plantillas.
 - **Avisos por correo.** Recordatorio al responsable con la antelación elegida y el mismo día; aviso al cliente cuando se marca el plazo para ello; alerta si un vencimiento se queda sin marcar como hecho; agenda semanal los lunes. También se puede escribir al cliente desde la ficha del expediente. Todo queda en un historial.
-- **Seguimiento del CEJ.** Una sección del menú reúne todos los expedientes judiciales en curso: los que toca revisar en la Consulta de Expedientes Judiciales del Poder Judicial (primero los nunca revisados y los más antiguos), los que están al día con la fecha de su próxima revisión, y los que están ante un juzgado o sala sin un número válido. Cada fila tiene el número listo para copiar y las acciones de revisión; el contador del menú indica cuántos esperan. Dentro de cada expediente, el número aparece además desglosado por distrito, órgano y especialidad. Se copia el detalle desde el CEJ y se pega en la aplicación: los movimientos nuevos pasan al historial (los ya registrados se ignoran) y desde cada resolución se puede calcular el plazo. El inicio y el correo de los lunes recuerdan qué expedientes llevan tiempo sin revisar (cada 7 días por defecto, configurable).
+- **Seguimiento del CEJ.** Una sección del menú reúne todos los expedientes judiciales en curso: los que toca revisar en la Consulta de Expedientes Judiciales del Poder Judicial (primero los nunca revisados y los más antiguos), los que están al día con la fecha de su próxima revisión, y los que están ante un juzgado o sala sin un número válido. Cada fila tiene el número listo para copiar y las acciones de revisión; el contador del menú indica cuántos esperan. Dentro de cada expediente, el número aparece además desglosado por distrito, órgano y especialidad. **Actualizar** abre el CEJ en una miniventana al costado con el número ya puesto; la persona escribe el captcha y el resto se hace solo: el estado y la etapa, el especialista, los escritos y resoluciones nuevos y sus archivos quedan en el expediente, y desde cada resolución se puede calcular el plazo. *Actualizar pendientes* recorre todos los que toca revisar en la misma ventana. Hace falta un [complemento del navegador](#complemento-para-el-cej); sin él, se copia el detalle del CEJ y se pega. El inicio y el correo de los lunes recuerdan qué expedientes llevan tiempo sin revisar (cada 7 días por defecto, configurable).
 - **Página para el cliente.** Desde el expediente se crea una dirección de solo lectura, con caducidad, para que el cliente vea el estado del asunto, las próximas audiencias y citas, las novedades que el estudio marque como visibles y los documentos que comparta. No necesita cuenta; el estudio puede anularla o generar otra en cualquier momento y ve cuántas veces se abrió.
 - **Copia de seguridad en Excel.** El administrador descarga en un solo .xlsx los expedientes, clientes, agenda, actuaciones, horas, escritos, plantillas, la lista de documentos, usuarios y correos enviados, una hoja por apartado, con fechas e importes en formato de Excel.
 - **Usuarios y permisos.** Alta por invitación, con tres roles (administrador, abogado, asistente). Los permisos se aplican en la base de datos con RLS, no solo en la interfaz.
@@ -103,6 +103,16 @@ También se puede publicar en GitHub Pages: el flujo `.github/workflows/pages.ym
 
    El contenido de `build/web` se sirve como sitio estático (Netlify, Cloudflare Pages, Firebase Hosting, Nginx…). Configura el servidor para que todas las rutas devuelvan `index.html`.
 
+## Complemento para el CEJ
+
+Una página web no puede leer otra, así que la lectura del CEJ la hace un complemento para Chrome, Edge, Brave u Opera de computadora. Se descarga desde la propia aplicación (*Seguimiento CEJ → Instalar el complemento*), que lo arma con la dirección en la que está publicada, y se carga una sola vez desde `chrome://extensions` con *Modo de desarrollador → Cargar descomprimida*. Para repartirlo a todo un estudio conviene publicarlo como no listado en la Chrome Web Store.
+
+- Solo actúa en la ventana del CEJ que abre la aplicación, no en otras pestañas del CEJ. No tiene acceso a ninguna otra página.
+- Rellena el número y la casilla *Parte* (un apellido o la razón social del cliente). Si el CEJ no lo encuentra, se corrige en su ventana y la que funcione queda guardada en el expediente.
+- El captcha, la validación de identidad y cualquier otra verificación los completa la persona en la página del CEJ. El complemento no los lee, no los guarda ni los envía a ningún sitio.
+- Antes de guardar se comprueba que el detalle sea del mismo expediente. Los archivos se traen de uno en uno, con una pausa, y como mucho 15 por actualización.
+- Si el CEJ cambia de diseño y no se reconoce el detalle, no se anota nada. Los nombres de las casillas están al principio de cada bloque de `assets/complemento/cej.js`. Al cambiar el complemento hay que subir la versión en `manifest.json` y en `lib/core/complemento.dart`.
+
 ## Estructura
 
 ```
@@ -120,6 +130,7 @@ supabase/
 assets/
   membretes/   dos membretes de ejemplo (.docx)
   ejemplos/    documentos ficticios para la demostración (.pdf)
+  complemento/ extensión del navegador para el CEJ
 test/          plazos, plazos legales, plantillas, importes en letras, documento,
                membretes, consulta, importación de Word, CEJ, Excel y página del cliente
 ```
@@ -128,7 +139,7 @@ test/          plazos, plazos legales, plantillas, importes en letras, documento
 
 - El cómputo de plazos sigue el criterio del artículo 147 del Código Procesal Civil: el plazo empieza al día siguiente de la notificación y solo corren los días hábiles. Los días no laborables que decreten el Gobierno o la Corte Superior se añaden en *Ajustes*. Comprueba siempre los vencimientos críticos.
 - Los plazos legales propuestos son una ayuda: la tabla recoge los plazos generales de cada norma, pero manda lo que diga la resolución notificada (un juez puede fijar otro plazo) y las normas especiales. Revisa siempre el resultado antes de guardarlo.
-- El CEJ no tiene una API pública y pide resolver un captcha en cada consulta. Por eso la revisión no es automática ni se intenta saltar el captcha: la aplicación lleva la cuenta de qué toca revisar, abre el CEJ y lee lo que se copia de él.
+- El CEJ no tiene una API pública y pide resolver un captcha en cada consulta. No se intenta saltarlo: lo escribe siempre la persona, y nada se consulta sin que ella lo pida. Las disposiciones de la Fiscalía no están en el CEJ.
 - La copia en Excel no incluye los archivos subidos (la hoja *Archivos* los lista). Contiene datos personales: guárdala en un lugar seguro.
 - En la demostración, los documentos y la página del cliente viven en el navegador donde se crearon: la dirección para el cliente solo se abre desde ese mismo navegador.
 - Las plantillas se editan en *Escritos → Plantillas* con un marcado sencillo: `{{dato}}`, `{{monto:moneda}}`, `{{monto:letras}}` (el mismo dato en letras, con una sola casilla), `{{vendedor_dni:dni}}`, `{{empresa_ruc:ruc}}`, `{{fecha_firma:fecha}}`; `>>` alinea a la derecha (sumilla), `^^` centra y `- ` hace viñeta; `**negrita**` y `++subrayado++`.

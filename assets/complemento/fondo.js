@@ -1,0 +1,179 @@
+// Abre la miniventana del CEJ y lleva los mensajes entre esa ventana y la
+// pestaña de Bufete. Solo hay una consulta a la vez.
+'use strict';
+
+const CEJ = 'https://cej.pj.gob.pe/cej/forms/busquedaform.html';
+const ANCHO = 660;
+const ALTO = 780;
+
+const FORMATO = {
+  expediente: /^\d{5}$/,
+  anio: /^\d{4}$/,
+  incidente: /^\d{1,3}$/,
+  distrito: /^\d{4}$/,
+  organo: /^[A-Z]{2}$/,
+  especialidad: /^[A-Z]{2}$/,
+  juzgado: /^\d{2}$/,
+};
+
+// El navegador apaga este guion cuando no hay mensajes: el estado se guarda.
+const leer = async () => (await chrome.storage.session.get('consulta')).consulta ?? null;
+const guardar = (consulta) => chrome.storage.session.set({ consulta });
+
+// Los mensajes se atienden de uno en uno, para que dos no pisen el estado.
+let cola = Promise.resolve();
+const enSerie = (f) => {
+  const r = cola.then(f);
+  cola = r.catch(() => {});
+  return r;
+};
+
+const aLaApp = (c, mensaje) =>
+  chrome.tabs.sendMessage(c.app, { para: 'app', mensaje: { ...mensaje, id: c.id } }).catch(() => {});
+
+const existe = async (tab) => {
+  try {
+    return Boolean(await chrome.tabs.get(tab));
+  } catch {
+    return false;
+  }
+};
+
+async function cerrar() {
+  const c = await leer();
+  await chrome.storage.session.remove('consulta');
+  for (const tab of c?.pestanas ?? []) await chrome.tabs.remove(tab).catch(() => {});
+}
+
+/// Al costado derecho de la ventana de Bufete.
+async function sitio(ventanaApp) {
+  try {
+    const v = await chrome.windows.get(ventanaApp);
+    const alto = Math.min(ALTO, Math.max(520, v.height - 60));
+    return { width: ANCHO, height: alto, left: Math.max(0, v.left + v.width - ANCHO - 12), top: Math.max(0, v.top + 40) };
+  } catch {
+    return { width: ANCHO, height: ALTO };
+  }
+}
+
+async function consultar(m, remitente) {
+  const numero = {};
+  for (const [campo, formato] of Object.entries(FORMATO)) {
+    const v = String(m.numero?.[campo] ?? '');
+    if (!formato.test(v)) return { error: `El número de expediente no es válido (${campo}).` };
+    numero[campo] = v;
+  }
+  const c = {
+    id: String(m.id),
+    app: remitente.tab.id,
+    numero,
+    parte: String(m.parte ?? '').slice(0, 80),
+    pestanas: [],
+  };
+  const previa = await leer();
+  const abierta = previa?.app === c.app ? previa.pestanas[0] : undefined;
+  if (abierta !== undefined && (await existe(abierta))) {
+    // Se sigue en la misma ventana: al actualizar varios no se abre una por cada uno.
+    c.pestanas = previa.pestanas;
+    await guardar(c);
+    const tab = await chrome.tabs.update(abierta, { url: CEJ, active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    return { ok: true };
+  }
+  if (previa) await cerrar();
+  const posicion = await sitio(remitente.tab.windowId);
+  let ventana;
+  try {
+    ventana = await chrome.windows.create({ url: CEJ, type: 'popup', focused: true, ...posicion });
+  } catch {
+    // El navegador rechaza una posición fuera de la pantalla.
+    ventana = await chrome.windows.create({ url: CEJ, type: 'popup', focused: true, width: ANCHO, height: ALTO });
+  }
+  c.pestanas = [ventana.tabs[0].id];
+  await guardar(c);
+  return { ok: true };
+}
+
+async function deLaApp(m, remitente) {
+  const c = await leer();
+  switch (m.tipo) {
+    case 'consultar':
+      return consultar(m, remitente);
+    case 'inicio':
+    case 'cerrar':
+      if (c?.app === remitente.tab.id) await cerrar();
+      return { ok: true };
+    case 'mostrar':
+      if (c?.app === remitente.tab.id) {
+        const tab = await chrome.tabs.update(c.pestanas.at(-1), { active: true });
+        await chrome.windows.update(tab.windowId, { focused: true });
+      }
+      return { ok: true };
+    case 'documentos':
+      if (!c || c.id !== m.id) return { error: 'La consulta ya no está abierta.' };
+      await chrome.tabs.sendMessage(c.lector, { tipo: 'documentos', id: c.id, indices: m.indices });
+      return { ok: true };
+    default:
+      return { error: 'Mensaje desconocido.' };
+  }
+}
+
+async function delCej(m, remitente) {
+  const c = await leer();
+  // Una pestaña del CEJ que la persona abrió por su cuenta no se toca.
+  if (!c || !c.pestanas.includes(remitente.tab.id)) return null;
+  if (m.tipo === 'inicio') return { id: c.id, numero: c.numero, parte: c.parte };
+  if (m.id !== c.id) return null;
+  if (m.tipo === 'parte') {
+    await guardar({ ...c, parte: m.parte });
+    return { ok: true };
+  }
+  if (m.tipo === 'detalle') await guardar({ ...c, lector: remitente.tab.id });
+  const { de: _, ...mensaje } = m;
+  await aLaApp(c, m.tipo === 'detalle' ? { ...mensaje, parte: c.parte } : mensaje);
+  return { ok: true };
+}
+
+chrome.runtime.onMessage.addListener((m, remitente, responder) => {
+  if (!remitente.tab || (m?.de !== 'app' && m?.de !== 'cej')) return false;
+  enSerie(() => (m.de === 'app' ? deLaApp(m, remitente) : delCej(m, remitente))).then(
+    responder,
+    (e) => responder({ error: String(e?.message ?? e) }),
+  );
+  return true;
+});
+
+// El CEJ puede abrir el detalle en otra pestaña: también es de la consulta.
+chrome.tabs.onCreated.addListener((tab) =>
+  enSerie(async () => {
+    const c = await leer();
+    if (c?.pestanas.includes(tab.openerTabId)) await guardar({ ...c, pestanas: [...c.pestanas, tab.id] });
+  }),
+);
+
+chrome.tabs.onRemoved.addListener((id) =>
+  enSerie(async () => {
+    const c = await leer();
+    if (!c) return;
+    if (id === c.app) return cerrar();
+    if (!c.pestanas.includes(id)) return;
+    const pestanas = c.pestanas.filter((p) => p !== id);
+    if (pestanas.length) return guardar({ ...c, pestanas });
+    await chrome.storage.session.remove('consulta');
+    await aLaApp(c, { tipo: 'cerrada' });
+  }),
+);
+
+// Recién instalado, se une a las pestañas de Bufete ya abiertas: no hace falta recargarlas.
+chrome.runtime.onInstalled.addListener(async () => {
+  const { matches } = chrome.runtime.getManifest().content_scripts.find((g) => g.js.includes('puente.js'));
+  for (const tab of await chrome.tabs.query({ url: matches })) {
+    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['puente.js'] }).catch(() => {});
+  }
+});
+
+// El icono lleva a la aplicación.
+chrome.action.onClicked.addListener(() => {
+  const { matches } = chrome.runtime.getManifest().content_scripts.find((g) => g.js.includes('puente.js'));
+  chrome.tabs.create({ url: matches[0].replace(/\*$/, 'cej') });
+});

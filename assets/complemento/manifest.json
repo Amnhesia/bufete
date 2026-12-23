@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Bufete · Consulta del CEJ",
+  "version": "1.0.0",
+  "description": "Abre el CEJ con el expediente ya puesto y pasa a Bufete sus movimientos. El captcha lo escribe siempre la persona.",
+  "minimum_chrome_version": "110",
+  "icons": { "16": "icono-16.png", "48": "icono-48.png", "128": "icono-128.png" },
+  "action": { "default_title": "Bufete · Consulta del CEJ" },
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["https://cej.pj.gob.pe/cej/*", "__APLICACION__"],
+  "background": { "service_worker": "fondo.js" },
+  "content_scripts": [
+    { "matches": ["https://cej.pj.gob.pe/cej/*"], "js": ["cej.js"], "run_at": "document_idle" },
+    { "matches": ["__APLICACION__"], "js": ["puente.js"], "run_at": "document_start" }
+  ]
+}

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/cej.dart';
 import '../../core/plantillas.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
@@ -90,6 +91,8 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
     setState(() => _guardando = true);
     final repo = ref.read(repoProvider);
     Expediente? guardado;
+    // Lo que se sabe del CEJ se conserva mientras el número sea el mismo.
+    final previo = '${NumeroCej.leer(e?.autos)}' == '${NumeroCej.leer(_autos.text)}' ? e : null;
     final ok = await intentar(context, () async {
       guardado = await repo.guardarExpediente(Expediente(
         id: e?.id ?? repo.nuevoId(),
@@ -107,6 +110,9 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
         responsableId: _responsable,
         honorarios: leerNumero(_honorarios.text)?.toDouble(),
         notas: _notas.text.trim(),
+        cejRevisado: previo?.cejRevisado,
+        cejEstado: previo?.cejEstado,
+        cejParte: previo?.cejParte,
       ));
     });
     if (!mounted) return;

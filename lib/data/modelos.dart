@@ -218,6 +218,7 @@ class Expediente {
     this.notas,
     this.cejRevisado,
     this.cejEstado,
+    this.cejParte,
   });
 
   final String id;
@@ -250,6 +251,9 @@ class Expediente {
   /// Estado y etapa procesal según el CEJ en esa revisión.
   final String? cejEstado;
 
+  /// Apellido o razón social con que el CEJ encontró el expediente.
+  final String? cejParte;
+
   bool get activo => estado != EstadoExpediente.archivado;
 
   factory Expediente.fromMap(Map<String, dynamic> m) => Expediente(
@@ -270,6 +274,7 @@ class Expediente {
         notas: _texto(m['notas']),
         cejRevisado: _fechaOpt(m['cej_revisado']),
         cejEstado: _texto(m['cej_estado']),
+        cejParte: _texto(m['cej_parte']),
       );
 
   Map<String, dynamic> toMap() => {
@@ -290,12 +295,14 @@ class Expediente {
         'notas': notas,
         'cej_revisado': cejRevisado?.toUtc().toIso8601String(),
         'cej_estado': cejEstado,
+        'cej_parte': cejParte,
       };
 
   Expediente copyWith({
     EstadoExpediente? estado,
     DateTime? cejRevisado,
     String? cejEstado,
+    String? cejParte,
     String? especialista,
     String? organo,
   }) =>
@@ -304,6 +311,7 @@ class Expediente {
         'estado': (estado ?? this.estado).name,
         if (cejRevisado != null) 'cej_revisado': cejRevisado.toUtc().toIso8601String(),
         'cej_estado': ?cejEstado,
+        'cej_parte': ?cejParte,
         'especialista': ?especialista,
         'organo': ?organo,
       });

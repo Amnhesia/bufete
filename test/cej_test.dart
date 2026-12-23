@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:bufete/core/cej.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Copia de la página de detalle del CEJ: las celdas de las tablas llegan
@@ -131,5 +134,97 @@ A SUS ANTECEDENTES
       final l = leerTextoCej('Fecha de Resolución: 31/02/2026\nActo: DECRETO');
       expect(l.movimientos, isEmpty);
     });
+  });
+
+  group('escritos y datos vacíos', () {
+    test('un escrito sigue siendo el mismo cuando el juzgado lo provee', () {
+      const base = 'Fecha de Ingreso:\t10/12/2026 11:42\nActo:\tESCRITO\nSumilla:\tCONTESTACIÓN DE DEMANDA';
+      final antes = leerTextoCej('$base\nResolución:\t-------\nProveido:\t').movimientos.single;
+      final despues = leerTextoCej('$base\nResolución:\tCUATRO\nProveido:\t14/12/2026').movimientos.single;
+      expect(antes.esEscrito, isTrue);
+      expect(antes.resolucion, isNull, reason: 'los guiones del CEJ no son un dato');
+      expect(despues.resolucion, 'CUATRO');
+      expect(despues.registradoEn({antes.clave}), isTrue);
+    });
+
+    test('dos resoluciones del mismo día se distinguen por su número', () {
+      final a = MovimientoCej(fecha: DateTime(2026, 12, 1), acto: 'AUTO', resolucion: 'DOS', sumilla: 'X');
+      final b = MovimientoCej(fecha: DateTime(2026, 12, 1), acto: 'AUTO', resolucion: 'TRES', sumilla: 'X');
+      expect(b.registradoEn({a.clave}), isFalse);
+    });
+
+    test('un escrito importado con la huella anterior no se repite', () {
+      // Antes el número de resolución también contaba para los escritos.
+      final anterior = 'cej:${sha1.convert(utf8.encode('2026-12-10|cuatro|escrito|apersonamiento|')).toString().substring(0, 20)}';
+      final m = MovimientoCej(fecha: DateTime(2026, 12, 10), acto: 'ESCRITO', resolucion: 'CUATRO', sumilla: 'Apersonamiento');
+      expect(m.clave, isNot(anterior));
+      expect(m.registradoEn({anterior}), isTrue);
+    });
+
+    test('estado y etapa', () {
+      final l = leerTextoCej('Estado:\tEN EJECUCIÓN\nEtapa Procesal:\tEJECUTORIA');
+      expect(l.situacion, 'EN EJECUCIÓN · EJECUTORIA');
+      expect(l.archivado, isFalse);
+      expect(leerTextoCej('Estado:\tARCHIVO DEFINITIVO').archivado, isTrue);
+      expect(const LecturaCej().situacion, isNull);
+    });
+  });
+
+  group('detalle que trae el complemento', () {
+    test('cada recuadro por separado, con su documento', () {
+      final d = leerDetalleCej(
+        cabecera: 'Expediente N°:\t04127-2026-0-1801-JR-CI-05\nEstado:\tEN TRÁMITE\nSumilla:\tDEMANDA',
+        bloques: [
+          (texto: 'Fecha de Resolución:\t02/04/2026\nResolución:\tUNO\nActo:\tAUTO ADMISORIO', documento: true),
+          (texto: 'sin nada que leer', documento: true),
+          (texto: 'Fecha de Resolución:\t15/12/2026\nResolución:\tTRES\nActo:\tAUTO', documento: false),
+        ],
+      );
+      expect(d.lectura.expediente, '04127-2026-0-1801-JR-CI-05');
+      expect([for (final m in d.lectura.movimientos) m.resolucion], ['TRES', 'UNO']);
+      expect(d.documentoDe(d.lectura.movimientos.last), 0);
+      expect(d.documentoDe(d.lectura.movimientos.first), isNull);
+    });
+
+    test('da las mismas huellas que el texto pegado', () {
+      final pegado = leerTextoCej(_pegado).movimientos;
+      final traido = leerDetalleCej(cabecera: '', bloques: [
+        (
+          texto: 'Fecha de Resolución:\t15/12/2026\nResolución:\tTRES\nTipo de Notificación:\tCEDULA\nActo:\tAUTO\n'
+              'Fojas:\t3\nProveido:\t16/12/2026\nSumilla:\tTÉNGASE POR CONTESTADA LA DEMANDA; CÓRRASE TRASLADO DE LAS '
+              'EXCEPCIONES POR EL PLAZO DE CINCO DÍAS\nDescripción de Usuario:\t',
+          documento: true,
+        ),
+      ]).lectura.movimientos;
+      expect(traido.single.clave, pegado.first.clave);
+    });
+
+    test('sin recuadros se lee la página entera', () {
+      final d = leerDetalleCej(cabecera: '', pagina: _pegado);
+      expect(d.lectura.movimientos, hasLength(3));
+      expect(d.conDocumento, isEmpty);
+    });
+  });
+
+  test('con qué se busca en la casilla «Parte»', () {
+    expect(parteCej('Luis Alberto Ramírez Chávez'), 'RAMIREZ');
+    expect(parteCej('Rosa Quispe Mendoza'), 'QUISPE');
+    expect(parteCej('Ana Ñahui'), 'ÑAHUI');
+    expect(parteCej('María de la Cruz Torres'), 'DE LA CRUZ');
+    expect(parteCej('José Luis Pérez del Castillo'), 'PEREZ');
+    expect(parteCej('Inversiones Santa Rosa S.A.C.', empresa: true), 'INVERSIONES SANTA ROSA');
+    expect(parteCej('Transportes El Rápido E.I.R.L.'), 'TRANSPORTES EL RAPIDO');
+    expect(parteCej('Logística Andina S.A.'), 'LOGISTICA ANDINA');
+    expect(parteCej('Superintendencia de Transporte Terrestre de Personas, Carga y Mercancías'), 'SUPERINTENDENCIA DE TRANSPORTE');
+    expect(parteCej('Junta de Propietarios del Edificio Los Álamos'), 'JUNTA DE PROPIETARIOS');
+    expect(parteCej('  '), '');
+  });
+
+  test('un dato escrito de otra forma no es un cambio', () {
+    expect(distintoDelCej('GUTIERREZ LIRA, RENZO', 'Renzo Gutiérrez Lira'), isNull);
+    expect(distintoDelCej('EN TRAMITE', 'EN TRÁMITE'), isNull);
+    expect(distintoDelCej('QUISPE RAMOS, LUIS', 'Karina Vásquez Soto'), 'QUISPE RAMOS, LUIS');
+    expect(distintoDelCej('QUISPE RAMOS, LUIS', null), 'QUISPE RAMOS, LUIS');
+    expect(distintoDelCej(null, 'Karina Vásquez Soto'), isNull);
   });
 }

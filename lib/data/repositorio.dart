@@ -135,20 +135,24 @@ abstract class Repositorio {
   Future<void> eliminarActuacion(String id) => borrar(T.actuaciones, id);
 
   /// Anota una revisión del CEJ: añade al historial los movimientos que aún
-  /// no estaban y guarda la fecha y el estado. Devuelve cuántos eran nuevos.
-  Future<int> registrarRevisionCej(
+  /// no estaban y guarda la fecha y el estado. Un expediente recién abierto
+  /// pasa a «En trámite». Devuelve los movimientos nuevos, del más reciente al
+  /// más antiguo.
+  Future<List<MovimientoCej>> registrarRevisionCej(
     Expediente e, {
     List<MovimientoCej> movimientos = const [],
     String? estado,
     String? especialista,
     String? organo,
+    String? parte,
     String? autorId,
   }) async {
     final registrados = {for (final a in await actuaciones(e.id)) ?a.clave};
-    var nuevos = 0;
+    final nuevos = <MovimientoCej>[];
     // Del más antiguo al más reciente, para que el historial quede en orden.
     for (final m in movimientos.reversed) {
-      if (!registrados.add(m.clave)) continue;
+      if (m.registradoEn(registrados)) continue;
+      registrados.add(m.clave);
       await escribir(
         T.actuaciones,
         Actuacion(
@@ -161,18 +165,23 @@ abstract class Repositorio {
           clave: m.clave,
         ).toMap(),
       );
-      nuevos++;
+      nuevos.add(m);
     }
     // Sobre la versión guardada, no sobre la que tenía la pantalla.
     final filas = await leer(T.expedientes, filtro: 'id', valor: e.id);
     if (filas.isEmpty) throw const ErrorDatos('El expediente ya no existe.');
-    await guardarExpediente(Expediente.fromMap(filas.first).copyWith(
+    final guardado = Expediente.fromMap(filas.first);
+    await guardarExpediente(guardado.copyWith(
+      estado: guardado.estado == EstadoExpediente.abierto && estado != null && !archivadoEnCej(estado)
+          ? EstadoExpediente.tramite
+          : null,
       cejRevisado: DateTime.now(),
       cejEstado: estado,
+      cejParte: parte,
       especialista: especialista,
       organo: organo,
     ));
-    return nuevos;
+    return nuevos.reversed.toList();
   }
 
   Future<List<Plantilla>> plantillas() async =>

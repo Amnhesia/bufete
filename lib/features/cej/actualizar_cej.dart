@@ -1,0 +1,421 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/cej.dart';
+import '../../core/complemento.dart';
+import '../../core/tema.dart';
+import '../../data/actualizador_cej.dart';
+import '../../data/modelos.dart';
+import '../../data/providers.dart';
+import '../../data/puente_cej.dart';
+import '../../widgets/comunes.dart';
+import '../expedientes/cej_panel.dart';
+import 'complemento.dart';
+
+/// Actualiza desde el CEJ los expedientes de la [lista], de uno en uno. Si el
+/// navegador no tiene el complemento, primero explica cómo instalarlo.
+Future<void> actualizarDesdeCej(BuildContext context, WidgetRef ref, List<Expediente> lista) async {
+  if (lista.isEmpty) return;
+  final version = ref.read(complementoCejProvider);
+  if (version == null || complementoAnticuado(version)) {
+    final listo = await instalarComplemento(context, expediente: lista.length == 1 ? lista.first : null);
+    if (!listo || !context.mounted) return;
+  }
+  await showDialog<void>(context: context, barrierDismissible: false, builder: (_) => _Actualizar(lista));
+}
+
+const _claveDocumentos = 'bufete.cej.documentos';
+
+class _Actualizar extends ConsumerStatefulWidget {
+  const _Actualizar(this.lista);
+
+  final List<Expediente> lista;
+
+  @override
+  ConsumerState<_Actualizar> createState() => _ActualizarState();
+}
+
+class _ActualizarState extends ConsumerState<_Actualizar> {
+  late final ActualizadorCej _a;
+
+  @override
+  void initState() {
+    super.initState();
+    final contenedor = ProviderScope.containerOf(context, listen: false);
+    _a = ActualizadorCej(
+      canal: PuenteCej.instancia,
+      repo: ref.read(repoProvider),
+      cola: widget.lista,
+      parteDe: _parte,
+      autorId: ref.read(usuarioProvider)?.id,
+      conDocumentos: ref.read(prefsProvider).getBool(_claveDocumentos) ?? true,
+      alGuardar: (e) => refrescarCej(contenedor, e.id),
+    )..iniciar();
+  }
+
+  @override
+  void dispose() {
+    _a.dispose();
+    super.dispose();
+  }
+
+  String _parte(Expediente e) {
+    if (e.cejParte case final p?) return p;
+    final cliente = ref.read(clientesPorIdProvider)[e.clienteId];
+    return parteCej(cliente?.nombre ?? e.contraparte ?? '', empresa: cliente?.esEmpresa ?? false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _a,
+      builder: (context, _) {
+        final terminado = _a.fase == FaseCej.terminado;
+        final varios = widget.lista.length > 1;
+        return PopScope(
+          canPop: terminado,
+          child: Dialog(
+            // A la izquierda: la ventana del CEJ se abre a la derecha.
+            alignment: Alignment.centerLeft,
+            insetPadding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: terminado ? 760 : 540,
+                maxHeight: MediaQuery.sizeOf(context).height * .9,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 14),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            terminado ? 'Resultado del CEJ' : 'Actualizar desde el CEJ',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                        ),
+                        if (varios && !terminado) Text('${_a.indice + 1} de ${widget.lista.length}'),
+                      ],
+                    ),
+                  ),
+                  const Divider(),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: terminado ? _Resultado(_a.resultados, total: widget.lista.length) : _enCurso(context),
+                    ),
+                  ),
+                  const Divider(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: terminado
+                          ? [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar'))]
+                          : [
+                              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+                              if (varios) ...[
+                                const SizedBox(width: 8),
+                                OutlinedButton(onPressed: _a.saltar, child: const Text('Saltar este')),
+                              ],
+                            ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _enCurso(BuildContext context) {
+    final t = Tonos.of(context);
+    final e = _a.actual;
+    final parte = _parte(e);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('${e.referencia} · ${e.titulo}', style: const TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 2),
+        Text([e.autos!, if (parte.isNotEmpty) 'parte: $parte'].join('  ·  '), style: TextStyle(color: t.tenue)),
+        const SizedBox(height: 18),
+        _Estado(_a),
+        const SizedBox(height: 14),
+        CheckboxListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _a.conDocumentos,
+          onChanged: (v) {
+            ref.read(prefsProvider).setBool(_claveDocumentos, v!);
+            setState(() => _a.conDocumentos = v);
+          },
+          title: const Text('Guardar también los archivos de las resoluciones nuevas'),
+          subtitle: const Text('Hasta ${ActualizadorCej.maximoDocumentos} por expediente, los más recientes.'),
+        ),
+        if (_a.resultados.isNotEmpty) ...[
+          const Divider(height: 28),
+          for (final c in _a.resultados)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Icon(Icons.check, size: 16, color: t.ok),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('${c.expediente.referencia}: ${resumenCej(c)}', style: const TextStyle(fontSize: 13)),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Qué está pasando y qué tiene que hacer la persona.
+class _Estado extends StatelessWidget {
+  const _Estado(this.a);
+
+  final ActualizadorCej a;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tonos.of(context);
+    final (IconData? icono, String titulo, String? texto) = switch (a.fase) {
+      FaseCej.abriendo => (null, 'Abriendo el CEJ…', a.detalle),
+      FaseCej.captcha => (
+        Icons.keyboard_outlined,
+        'Escribe el código de la imagen',
+        a.detalle == null
+            ? 'El número ya está puesto en la ventana del CEJ. Escribe el código y pulsa «Consultar»: lo demás se hace solo.'
+            : 'En la ventana del CEJ completa también: ${a.detalle}. Luego pulsa «Consultar».',
+      ),
+      FaseCej.identidad => (
+        Icons.badge_outlined,
+        'El CEJ pide validar tu identidad',
+        'Complétalo en su ventana. Esos datos van directos al Poder Judicial: Bufete no los ve ni los guarda.',
+      ),
+      FaseCej.verificacion => (
+        Icons.shield_outlined,
+        'El CEJ pide una verificación',
+        'Complétala en su ventana, o espera a que termine de cargar.',
+      ),
+      FaseCej.sinResultados => (
+        Icons.search_off,
+        'El CEJ no encontró el expediente',
+        'Revisa en su ventana la casilla «Parte»: basta un apellido o el comienzo de la razón social de cualquiera '
+            'de las partes. La que funcione queda guardada para la próxima vez.',
+      ),
+      FaseCej.elegir => (
+        Icons.list_alt,
+        a.detalle == null ? 'Elige el expediente en la lista' : 'Ese no es el expediente',
+        a.detalle ?? 'El número exacto no aparece entre los resultados. Abre en su ventana el que corresponda.',
+      ),
+      FaseCej.rechazado => (
+        Icons.block,
+        'El CEJ rechazó la conexión',
+        'Suele pasar con una VPN activa o después de muchas consultas seguidas. Espera unos minutos y reintenta.',
+      ),
+      FaseCej.leyendo => (null, 'Leyendo el expediente…', null),
+      FaseCej.guardando => (null, 'Guardando los movimientos…', null),
+      FaseCej.documentos => (null, 'Trayendo los archivos…', _avance()),
+      FaseCej.detenido => (Icons.error_outline, 'No se completó', a.detalle),
+      FaseCej.terminado => (Icons.check, 'Listo', null),
+    };
+    final color = a.fase == FaseCej.detenido || a.fase == FaseCej.rechazado
+        ? t.alerta
+        : a.fase.esperaPersona
+        ? t.aviso
+        : t.tenue;
+    final reintentar = const {
+      FaseCej.detenido,
+      FaseCej.rechazado,
+      FaseCej.elegir,
+      FaseCej.sinResultados,
+    }.contains(a.fase);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .08),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: .35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox.square(
+            dimension: 24,
+            child: icono == null
+                ? const Padding(padding: EdgeInsets.all(3), child: CircularProgressIndicator(strokeWidth: 2))
+                : Icon(icono, color: color),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(titulo, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+                if (texto != null) ...[const SizedBox(height: 4), Text(texto)],
+                if (reintentar || a.fase.esperaPersona) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (a.fase.esperaPersona)
+                        OutlinedButton.icon(
+                          onPressed: a.mostrarVentana,
+                          icon: const Icon(Icons.open_in_new, size: 18),
+                          label: const Text('Ver la ventana del CEJ'),
+                        ),
+                      if (reintentar)
+                        OutlinedButton.icon(
+                          onPressed: a.reintentar,
+                          icon: const Icon(Icons.refresh, size: 18),
+                          label: const Text('Reintentar'),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _avance() => '${a.documentosTraidos} de ${a.documentosPedidos}';
+}
+
+class _Resultado extends StatelessWidget {
+  const _Resultado(this.lista, {required this.total});
+
+  final List<CambiosCej> lista;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tonos.of(context);
+    // Primero los que traen algo.
+    final orden = [...lista.where((c) => !c.sinNovedades), ...lista.where((c) => c.sinNovedades)];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (lista.isEmpty) const Text('No se actualizó ningún expediente.'),
+        for (final (i, c) in orden.indexed) ...[if (i > 0) const Divider(height: 32), _Cambios(c)],
+        if (lista.isNotEmpty && lista.length < total) ...[
+          const Divider(height: 32),
+          Text(
+            total - lista.length == 1 ? 'Quedó 1 sin revisar.' : 'Quedaron ${total - lista.length} sin revisar.',
+            style: TextStyle(color: t.aviso),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _Cambios extends ConsumerWidget {
+  const _Cambios(this.c);
+
+  final CambiosCej c;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Tonos.of(context);
+    final e = c.expediente;
+    final guardado = ref.watch(expedientesPorIdProvider)[e.id];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('${e.referencia} · ${e.titulo}', style: const TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 2),
+        Text(resumenCej(c), style: TextStyle(color: c.nuevos.isEmpty ? t.tenue : t.ok)),
+        if (c.estado != null) _Cambio('Estado', e.cejEstado, c.estado!),
+        if (c.especialista != null) _Cambio('Especialista', e.especialista, c.especialista!),
+        if (c.archivado && (guardado?.activo ?? false))
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                Text('El Poder Judicial lo da por terminado.', style: TextStyle(color: t.aviso)),
+                TextButton(
+                  onPressed: () async {
+                    await intentar(
+                      context,
+                      () => ref
+                          .read(repoProvider)
+                          .guardarExpediente(guardado!.copyWith(estado: EstadoExpediente.archivado)),
+                      hecho: 'Expediente archivado',
+                    );
+                    ref.invalidate(expedientesProvider);
+                  },
+                  child: const Text('Archivarlo aquí también'),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 6),
+        for (final m in c.nuevos.take(30)) FilaMovimientoCej(m, nuevo: true, expedienteId: e.id),
+        if (c.nuevos.length > 30)
+          Text('…y ${c.nuevos.length - 30} más en el historial.', style: TextStyle(color: t.tenue)),
+        if (c.sinTraer > 0)
+          Text(
+            'Quedaron ${c.sinTraer} archivos más antiguos sin traer: están en el CEJ.',
+            style: TextStyle(color: t.tenue, fontSize: 13),
+          ),
+        for (final f in c.fallidos)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('Sin archivo · $f', style: TextStyle(color: t.aviso, fontSize: 13)),
+          ),
+      ],
+    );
+  }
+}
+
+class _Cambio extends StatelessWidget {
+  const _Cambio(this.dato, this.antes, this.ahora);
+
+  final String dato;
+  final String? antes;
+  final String ahora;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tonos.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '$dato: ',
+              style: TextStyle(color: t.tenue),
+            ),
+            if (antes != null)
+              TextSpan(
+                text: '$antes → ',
+                style: TextStyle(color: t.tenue),
+              ),
+            TextSpan(
+              text: ahora,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

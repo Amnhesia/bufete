@@ -10,6 +10,7 @@ import '../../data/providers.dart';
 import '../../widgets/comunes.dart';
 import '../calendario/plazo_form.dart';
 import '../calendario/plazo_tile.dart';
+import '../cej/actualizar_cej.dart';
 import '../horas/horas_form.dart';
 import 'archivos_tab.dart';
 import 'cej_panel.dart';
@@ -100,6 +101,12 @@ class _Ficha extends ConsumerWidget {
           e.titulo,
           subtitulo: [cliente?.nombre, e.organo].nonNulls.join(' — '),
           acciones: [
+            if (e.activo && NumeroCej.leer(e.autos) != null)
+              OutlinedButton.icon(
+                onPressed: () => actualizarDesdeCej(context, ref, [e]),
+                icon: const Icon(Icons.sync, size: 18),
+                label: const Text('Actualizar del CEJ'),
+              ),
             OutlinedButton.icon(
               onPressed: () => editarExpediente(context, ref, expediente: e),
               icon: const Icon(Icons.edit_outlined, size: 18),

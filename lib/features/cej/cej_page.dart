@@ -2,18 +2,21 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:web/web.dart' as web;
 
 import '../../core/cej.dart';
+import '../../core/complemento.dart';
 import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
+import '../../data/puente_cej.dart';
 import '../../data/seguimiento_cej.dart';
 import '../../widgets/comunes.dart';
 import '../expedientes/cej_panel.dart';
 import '../expedientes/expediente_form.dart';
 import '../shell/buscador.dart' show normalizar;
+import 'actualizar_cej.dart';
+import 'complemento.dart';
 
 /// Todos los expedientes judiciales en curso y cuándo se miraron en el CEJ.
 class CejPage extends ConsumerStatefulWidget {
@@ -39,8 +42,8 @@ class _CejPageState extends ConsumerState<CejPage> {
           'Seguimiento del CEJ',
           subtitulo: 'Consulta de Expedientes Judiciales del Poder Judicial',
           acciones: [
-            FilledButton.tonalIcon(
-              onPressed: () => web.window.open(urlCej, '_blank', 'noopener'),
+            OutlinedButton.icon(
+              onPressed: () => abrirCejAlCostado(urlCej),
               icon: const Icon(Icons.open_in_new, size: 18),
               label: const Text('Abrir el CEJ'),
             ),
@@ -113,6 +116,13 @@ class _CejPageState extends ConsumerState<CejPage> {
                     lista: s.pendientes,
                     cada: cada,
                     pendiente: true,
+                    accion: s.pendientes.length < 2
+                        ? null
+                        : FilledButton.icon(
+                            onPressed: () => actualizarDesdeCej(context, ref, s.pendientes),
+                            icon: const Icon(Icons.sync, size: 18),
+                            label: const Text('Actualizar pendientes'),
+                          ),
                     vacio: 'Nada pendiente: todos se han revisado en los últimos $cada días.',
                   ),
                   if (s.alDia.isNotEmpty) ...[
@@ -140,40 +150,52 @@ class _ComoRevisar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = Tonos.of(context);
     final admin = ref.watch(usuarioProvider)?.esAdmin ?? false;
-    const pasos = [
-      'Copia el número del expediente (pulsa sobre él) y búscalo en el CEJ.',
-      'Abre el detalle, selecciona todo (Ctrl+A) y cópialo (Ctrl+C).',
-      'Pulsa «Pegar movimientos» en su fila: lo nuevo pasa al historial y lo repetido se ignora.',
-    ];
+    final version = ref.watch(complementoCejProvider);
+    final instalado = version != null && !complementoAnticuado(version);
     final contenido = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'El CEJ no tiene una API pública y pide resolver un captcha en cada consulta, '
-          'así que la revisión la abres tú:',
+        const Paso(1, 'Pulsa «Actualizar» en un expediente, o «Actualizar pendientes» para verlos seguidos.'),
+        const Paso(
+          2,
+          'El CEJ se abre al costado con el número puesto. Escribe el código de la imagen y pulsa «Consultar».',
+        ),
+        const Paso(
+          3,
+          'La ventana se cierra sola y lo nuevo queda en el expediente: estado, especialista, escritos, '
+          'resoluciones y sus archivos.',
+        ),
+        Text(
+          'El CEJ solo tiene lo del Poder Judicial: las disposiciones de la Fiscalía no aparecen ahí y se anotan a mano.',
+          style: TextStyle(color: t.tenue, fontSize: 13),
         ),
         const SizedBox(height: 10),
-        for (final (i, paso) in pasos.indexed)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 20,
-                  height: 20,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: t.linea),
-                  ),
-                  child: Text('${i + 1}', style: TextStyle(fontSize: 11, color: t.tenue)),
-                ),
-                const SizedBox(width: 10),
-                Expanded(child: Text(paso)),
-              ],
-            ),
+        if (instalado)
+          Row(
+            children: [
+              Icon(Icons.check_circle_outline, size: 18, color: t.ok),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Complemento del navegador instalado (versión $version).')),
+            ],
+          )
+        else
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton.icon(
+                onPressed: () => instalarComplemento(context),
+                icon: const Icon(Icons.extension_outlined, size: 18),
+                label: Text(version == null ? 'Instalar el complemento' : 'Actualizar el complemento'),
+              ),
+              Text(
+                'Hace falta una sola vez, en la computadora donde trabajas.',
+                style: TextStyle(color: t.tenue, fontSize: 13),
+              ),
+            ],
           ),
+        const SizedBox(height: 4),
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
@@ -209,13 +231,21 @@ class _ComoRevisar extends ConsumerWidget {
 }
 
 class _Grupo extends StatelessWidget {
-  const _Grupo({required this.titulo, required this.lista, required this.cada, this.pendiente = false, this.vacio});
+  const _Grupo({
+    required this.titulo,
+    required this.lista,
+    required this.cada,
+    this.pendiente = false,
+    this.vacio,
+    this.accion,
+  });
 
   final String titulo;
   final List<Expediente> lista;
   final int cada;
   final bool pendiente;
   final String? vacio;
+  final Widget? accion;
 
   @override
   Widget build(BuildContext context) {
@@ -223,6 +253,7 @@ class _Grupo extends StatelessWidget {
     return Seccion(
       titulo: '$titulo (${lista.length})',
       relleno: false,
+      accion: accion,
       child: lista.isEmpty
           ? Padding(
               padding: const EdgeInsets.all(18),
@@ -297,9 +328,14 @@ class _FilaCej extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         TextButton.icon(
+          onPressed: () => actualizarDesdeCej(context, ref, [e]),
+          icon: const Icon(Icons.sync, size: 17),
+          label: const Text('Actualizar'),
+        ),
+        IconButton(
+          tooltip: 'Pegar movimientos copiados del CEJ',
           onPressed: () => pegarMovimientosCej(context, e),
-          icon: const Icon(Icons.content_paste, size: 16),
-          label: const Text('Pegar movimientos'),
+          icon: const Icon(Icons.content_paste, size: 18),
         ),
         IconButton(
           tooltip: 'Revisado, sin novedades',

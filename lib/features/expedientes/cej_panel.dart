@@ -1,21 +1,23 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:web/web.dart' as web;
 
 import '../../core/cej.dart';
 import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
+import '../../data/puente_cej.dart';
 import '../../data/seguimiento_cej.dart';
 import '../../widgets/comunes.dart';
 import '../calendario/plazo_form.dart';
+import '../cej/actualizar_cej.dart';
 
 // Se refresca a través del contenedor: la fila que lanzó la acción puede
 // haber desaparecido (pasa de «por revisar» a «al día»).
-void _refrescar(ProviderContainer c, String expedienteId) {
+void refrescarCej(ProviderContainer c, String expedienteId) {
   c.invalidate(expedientesProvider);
+  c.invalidate(archivosProvider);
   c.invalidate(actuacionesProvider(expedienteId));
   c.invalidate(actividadProvider);
 }
@@ -32,7 +34,7 @@ Future<void> anotarRevisionCej(BuildContext context, WidgetRef ref, Expediente e
     () => ref.read(repoProvider).registrarRevisionCej(e, autorId: ref.read(usuarioProvider)?.id),
     hecho: 'Revisión anotada: ${e.referencia}',
   );
-  if (ok) _refrescar(contenedor, e.id);
+  if (ok) refrescarCej(contenedor, e.id);
 }
 
 /// Recuadro del CEJ en el historial de un expediente judicial.
@@ -72,12 +74,17 @@ class PanelCej extends ConsumerWidget {
         ]),
         const SizedBox(height: 16),
         Wrap(spacing: 10, runSpacing: 10, children: [
-          FilledButton.tonalIcon(
-            onPressed: () => web.window.open(urlCej, '_blank', 'noopener'),
+          FilledButton.icon(
+            onPressed: () => actualizarDesdeCej(context, ref, [e]),
+            icon: const Icon(Icons.sync, size: 18),
+            label: const Text('Actualizar'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => abrirCejAlCostado(urlCej),
             icon: const Icon(Icons.open_in_new, size: 18),
             label: const Text('Abrir el CEJ'),
           ),
-          FilledButton.icon(
+          OutlinedButton.icon(
             onPressed: () => pegarMovimientosCej(context, e),
             icon: const Icon(Icons.content_paste, size: 18),
             label: const Text('Pegar movimientos'),
@@ -89,9 +96,9 @@ class PanelCej extends ConsumerWidget {
         ]),
         const SizedBox(height: 10),
         Text(
-          'El CEJ pide resolver un captcha en cada consulta, así que la revisión la abres tú: busca el expediente, '
-          'selecciona todo el detalle (Ctrl+A), cópialo y pégalo aquí. Los movimientos nuevos pasan al historial '
-          'y los repetidos se ignoran.',
+          '«Actualizar» abre el CEJ al costado con el número puesto: escribes el código de la imagen y lo nuevo '
+          '(estado, especialista, escritos, resoluciones y sus archivos) queda en el expediente. '
+          'También puedes copiar el detalle del CEJ (Ctrl+A) y pegarlo. Lo repetido se ignora.',
           style: TextStyle(color: t.tenue, fontSize: 12),
         ),
       ]),
@@ -172,27 +179,25 @@ class _PegarCejState extends ConsumerState<_PegarCej> {
     return pegado != null && '$pegado' != '${NumeroCej.leer(widget.e.autos)}';
   }
 
-  String? _distinto(String? delCej, String? actual) =>
-      delCej != null && delCej.toLowerCase() != (actual ?? '').toLowerCase() ? delCej : null;
-
   Future<void> _registrar(Set<String> registradas) async {
     setState(() => _guardando = true);
     final l = _lectura;
     var nuevos = 0;
     final ok = await intentar(context, () async {
-      nuevos = await ref.read(repoProvider).registrarRevisionCej(
+      final lista = await ref.read(repoProvider).registrarRevisionCej(
             widget.e,
             movimientos: l.movimientos,
-            estado: l.estado,
-            especialista: _actualizarEspecialista ? _distinto(l.especialista, widget.e.especialista) : null,
-            organo: _actualizarOrgano ? _distinto(l.organo, widget.e.organo) : null,
+            estado: l.situacion,
+            especialista: _actualizarEspecialista ? distintoDelCej(l.especialista, widget.e.especialista) : null,
+            organo: _actualizarOrgano ? distintoDelCej(l.organo, widget.e.organo) : null,
             autorId: ref.read(usuarioProvider)?.id,
           );
+      nuevos = lista.length;
     });
     if (!mounted) return;
     setState(() => _guardando = false);
     if (!ok) return;
-    _refrescar(ProviderScope.containerOf(context, listen: false), widget.e.id);
+    refrescarCej(ProviderScope.containerOf(context, listen: false), widget.e.id);
     Navigator.pop(context);
     aviso(
         context,
@@ -210,9 +215,9 @@ class _PegarCejState extends ConsumerState<_PegarCej> {
     final registradas = {
       for (final a in ref.watch(actuacionesProvider(widget.e.id)).value ?? const <Actuacion>[]) ?a.clave,
     };
-    final nuevos = l.movimientos.where((m) => !registradas.contains(m.clave)).length;
-    final especialista = _distinto(l.especialista, widget.e.especialista);
-    final organo = _distinto(l.organo, widget.e.organo);
+    final nuevos = l.movimientos.where((m) => !m.registradoEn(registradas)).length;
+    final especialista = distintoDelCej(l.especialista, widget.e.especialista);
+    final organo = distintoDelCej(l.organo, widget.e.organo);
     final bloqueado = _texto.text.trim().isNotEmpty && (l.vacia || _otroExpediente);
 
     return DialogoFormulario(
@@ -263,13 +268,13 @@ class _PegarCejState extends ConsumerState<_PegarCej> {
             [
               '${l.movimientos.length} ${l.movimientos.length == 1 ? 'movimiento' : 'movimientos'}',
               '$nuevos ${nuevos == 1 ? 'nuevo' : 'nuevos'}',
-              if (l.estado != null) 'estado: ${l.estado}',
+              if (l.situacion != null) 'estado: ${l.situacion}',
             ].join(' · '),
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
           for (final m in l.movimientos.take(30))
-            _Movimiento(m, nuevo: !registradas.contains(m.clave), expedienteId: widget.e.id),
+            FilaMovimientoCej(m, nuevo: !m.registradoEn(registradas), expedienteId: widget.e.id),
           if (l.movimientos.length > 30)
             Text('…y ${l.movimientos.length - 30} más.', style: TextStyle(color: t.tenue)),
           if (especialista != null || organo != null) ...[
@@ -300,8 +305,9 @@ class _PegarCejState extends ConsumerState<_PegarCej> {
   }
 }
 
-class _Movimiento extends ConsumerWidget {
-  const _Movimiento(this.m, {required this.nuevo, required this.expedienteId});
+/// Un movimiento del CEJ, con el cálculo del plazo a mano si es una resolución.
+class FilaMovimientoCej extends ConsumerWidget {
+  const FilaMovimientoCej(this.m, {required this.nuevo, required this.expedienteId, super.key});
 
   final MovimientoCej m;
   final bool nuevo;

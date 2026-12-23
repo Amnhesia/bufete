@@ -201,9 +201,9 @@ Acto: AUTO ADMISORIO
 Sumilla: ADMITE
 ''');
       final nuevos = await repo.registrarRevisionCej(e, movimientos: lectura.movimientos, estado: 'EN TRÁMITE');
-      expect(nuevos, 2);
+      expect(nuevos, hasLength(2));
       final otra = await repo.registrarRevisionCej(e, movimientos: lectura.movimientos);
-      expect(otra, 0);
+      expect(otra, isEmpty);
       final historial = await repo.actuaciones('e1');
       expect(historial.where((a) => a.delCej), hasLength(2));
       final despues = (await repo.expedientes()).firstWhere((x) => x.id == 'e1');

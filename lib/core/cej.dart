@@ -2,8 +2,9 @@
 ///
 /// El CEJ no tiene una API pública y pide resolver un captcha en cada
 /// consulta, así que la aplicación no entra por su cuenta: descompone el
-/// número de expediente para rellenar el formulario y lee el texto de los
-/// movimientos que el usuario copia de la página.
+/// número de expediente para rellenar el formulario, la persona escribe el
+/// captcha, y se lee el detalle que devuelve la página (lo trae el complemento
+/// del navegador o se pega a mano).
 library;
 
 import 'dart:convert';
@@ -133,6 +134,7 @@ class MovimientoCej {
     this.sumilla,
     this.descripcion,
     this.proveido,
+    this.ingreso = false,
   });
 
   final DateTime fecha;
@@ -144,8 +146,23 @@ class MovimientoCej {
   final String? descripcion;
   final DateTime? proveido;
 
+  /// Trae «Fecha de Ingreso» en lugar de «Fecha de Resolución»: lo presentó
+  /// una de las partes.
+  final bool ingreso;
+
+  bool get esEscrito => ingreso || (acto ?? '').toLowerCase().startsWith('escrito');
+
   /// Identificador estable para no importar dos veces el mismo movimiento.
-  String get clave {
+  ///
+  /// El número de resolución de un escrito no cuenta: el CEJ lo completa
+  /// después, cuando el juzgado lo provee, y el escrito sigue siendo el mismo.
+  String get clave => _huella(esEscrito ? null : resolucion);
+
+  /// Si ya está entre las [claves] registradas.
+  bool registradoEn(Set<String> claves) =>
+      claves.contains(clave) || (esEscrito && resolucion != null && claves.contains(_huella(resolucion)));
+
+  String _huella(String? resolucion) {
     final base = [
       '${fecha.year}-${fecha.month}-${fecha.day}',
       resolucion,
@@ -170,6 +187,9 @@ class MovimientoCej {
   }
 }
 
+/// «ARCHIVO DEFINITIVO», «CONCLUIDO»…
+bool archivadoEnCej(String? estado) => RegExp('archiv|conclui', caseSensitive: false).hasMatch(estado ?? '');
+
 /// Lo que se pudo leer del texto copiado del CEJ.
 class LecturaCej {
   const LecturaCej({this.movimientos = const [], this.cabecera = const {}});
@@ -185,6 +205,15 @@ class LecturaCej {
   String? get juez => cabecera['juez'];
   String? get estado => cabecera['estado'];
   String? get etapa => cabecera['etapa'];
+
+  /// «EN TRÁMITE · POSTULATORIA».
+  String? get situacion {
+    final partes = {?estado, ?etapa};
+    return partes.isEmpty ? null : partes.join(' · ');
+  }
+
+  /// El Poder Judicial lo da por terminado.
+  bool get archivado => archivadoEnCej(estado);
 
   bool get vacia => movimientos.isEmpty && cabecera.isEmpty;
 }
@@ -253,7 +282,8 @@ DateTime? _leerFecha(String? s) {
 
 String? _limpio(String? s) {
   final v = s?.replaceAll(RegExp(r'\s+'), ' ').trim();
-  return v == null || v.isEmpty || v == '-' || v == '--' ? null : v;
+  // El CEJ escribe «-------» cuando no hay dato.
+  return v == null || v.isEmpty || RegExp(r'^[-–—\s]+$').hasMatch(v) ? null : v;
 }
 
 /// Lee el texto copiado de la página del CEJ (Ctrl+A, Ctrl+C sobre el
@@ -295,10 +325,13 @@ LecturaCej leerTextoCej(String texto) {
     final m = actual;
     actual = null;
     if (m == null) return;
-    final fecha = _leerFecha(m['fecha']) ?? _leerFecha(m['ingreso']);
+    final resuelto = _leerFecha(m['fecha']), ingresado = _leerFecha(m['ingreso']);
+    final escrito = ingresado != null && (resuelto == null || (m['acto'] ?? '').toLowerCase().startsWith('escrito'));
+    final fecha = escrito ? ingresado : resuelto;
     if (fecha == null || m.keys.every(fechas.contains)) return;
     movimientos.add(MovimientoCej(
       fecha: fecha,
+      ingreso: escrito,
       resolucion: m['resolucion'],
       tipoNotificacion: m['notificacion'],
       acto: m['acto'],
@@ -346,4 +379,106 @@ LecturaCej leerTextoCej(String texto) {
       if (vistos.add(m.clave)) m,
   ]..sort((a, b) => b.fecha.compareTo(a.fecha));
   return LecturaCej(movimientos: unicos, cabecera: cabecera);
+}
+
+/// Un movimiento tal como lo envía el complemento: el texto de su recuadro y
+/// si trae un documento para descargar.
+typedef BloqueCej = ({String texto, bool documento});
+
+/// Lo que trae el complemento. [origen] dice de qué recuadro salió cada
+/// movimiento de la lectura, y [conDocumento], cuáles se pueden descargar.
+class DetalleCej {
+  const DetalleCej(this.lectura, {this.origen = const {}, this.conDocumento = const {}});
+
+  final LecturaCej lectura;
+
+  /// Clave del movimiento → posición de su recuadro en la página.
+  final Map<String, int> origen;
+  final Set<int> conDocumento;
+
+  /// Posición del recuadro de [m], si tiene documento.
+  int? documentoDe(MovimientoCej m) {
+    final i = origen[m.clave];
+    return i != null && conDocumento.contains(i) ? i : null;
+  }
+}
+
+/// Lee el detalle del expediente enviado por el complemento. Cada recuadro se
+/// lee por separado, así un campo raro en uno no estropea a los demás. Si no
+/// llegan recuadros (el CEJ cambió de diseño), se lee [pagina] como si se
+/// hubiera pegado.
+DetalleCej leerDetalleCej({required String cabecera, List<BloqueCej> bloques = const [], String pagina = ''}) {
+  if (bloques.isEmpty) return DetalleCej(leerTextoCej(pagina.trim().isEmpty ? cabecera : pagina));
+  final origen = <String, int>{};
+  final conDocumento = <int>{};
+  final movimientos = <MovimientoCej>[];
+  for (final (i, b) in bloques.indexed) {
+    final m = leerTextoCej(b.texto).movimientos.firstOrNull;
+    if (m == null || origen.containsKey(m.clave)) continue;
+    origen[m.clave] = i;
+    if (b.documento) conDocumento.add(i);
+    movimientos.add(m);
+  }
+  movimientos.sort((a, b) => b.fecha.compareTo(a.fecha));
+  return DetalleCej(
+    LecturaCej(movimientos: movimientos, cabecera: leerTextoCej(cabecera).cabecera),
+    origen: origen,
+    conDocumento: conDocumento,
+  );
+}
+
+const _particulas = {'de', 'del', 'la', 'las', 'los', 'san', 'santa', 'y', 'e', 'da', 'dos', 'van', 'von'};
+final _formaSocietaria = RegExp(
+  r'[\s,]+(s\.?\s?a\.?(\s?[ac]\.?)?|s\.?\s?r\.?\s?l(tda)?\.?|e\.?\s?i\.?\s?r\.?\s?l\.?|s\.?\s?c\.?\s?r\.?\s?l\.?|s\.?\s?a\.?\s?s\.?|ltda\.?)$',
+  caseSensitive: false,
+);
+final _institucion = RegExp(
+  r'\b(banco|caja|cooperativa|municipalidad|ministerio|superintendencia|asociaci[oó]n|junta|empresa|universidad|'
+  r'gobierno|poder|instituto|compañ[ií]a|constructora|inversiones|transportes|seguridad|fondo|corporaci[oó]n|grupo)\b',
+  caseSensitive: false,
+);
+
+/// Con qué buscar en la casilla «Parte» del CEJ, que es obligatoria: el primer
+/// apellido de una persona o el comienzo de una razón social, en mayúsculas y
+/// sin tildes, como los escribe el Poder Judicial.
+String parteCej(String nombre, {bool empresa = false}) {
+  final limpio = nombre.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final sinForma = limpio.replaceFirst(_formaSocietaria, '');
+  final palabras = sinForma.replaceAll(RegExp(r'[,;:"“”«»()]'), ' ').split(' ').where((p) => p.isNotEmpty).toList();
+  if (palabras.isEmpty) return '';
+  bool particula(String p) => _particulas.contains(p.toLowerCase());
+
+  final Iterable<String> elegidas;
+  if (empresa || sinForma != limpio || _institucion.hasMatch(limpio)) {
+    final tres = palabras.take(3).toList();
+    while (tres.length > 1 && particula(tres.last)) {
+      tres.removeLast();
+    }
+    elegidas = tres;
+  } else {
+    // «María de la Cruz Torres»: las partículas van con el apellido que sigue.
+    final unidades = <List<String>>[];
+    var abierta = false;
+    for (final p in palabras) {
+      abierta ? unidades.last.add(p) : unidades.add([p]);
+      abierta = particula(p);
+    }
+    elegidas = unidades.length < 3 ? unidades.last : unidades[unidades.length - 2];
+  }
+  return _sinTildes(elegidas.join(' '));
+}
+
+/// En mayúsculas y sin tildes; la Ñ se conserva.
+String _sinTildes(String s) {
+  const tildes = {'Á': 'A', 'É': 'E', 'Í': 'I', 'Ó': 'O', 'Ú': 'U', 'Ü': 'U'};
+  return s.toUpperCase().replaceAllMapped(RegExp('[ÁÉÍÓÚÜ]'), (m) => tildes[m[0]]!);
+}
+
+/// El dato del CEJ, si de verdad dice algo distinto del que ya hay: «GUTIERREZ
+/// LIRA, RENZO» y «Renzo Gutiérrez Lira» son la misma persona.
+String? distintoDelCej(String? delCej, String? actual) {
+  if (delCej == null) return null;
+  String base(String s) =>
+      (_sinTildes(s).split(RegExp(r'[^0-9A-ZÑ°]+'))..removeWhere((p) => p.isEmpty)..sort()).join(' ');
+  return base(delCej) == base(actual ?? '') ? null : delCej;
 }
