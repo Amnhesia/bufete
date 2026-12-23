@@ -9,7 +9,10 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 /// Versión incluida. La misma que `version` en el manifiesto.
-const versionComplemento = '1.2.0';
+const versionComplemento = '1.2.1';
+
+/// La más antigua con la que todo funciona: con una anterior se pide actualizar.
+const versionMinima = '1.2.0';
 
 const carpetaComplemento = 'assets/complemento';
 const archivosComplemento = [
@@ -41,10 +44,16 @@ Future<Uint8List> armarComplemento(Uri base, Future<Uint8List> Function(String r
   return Uint8List.fromList(ZipEncoder().encode(zip));
 }
 
-/// Si la versión [instalada] es anterior a la incluida.
-bool complementoAnticuado(String instalada) {
+/// Si a la versión [instalada] le falta algo que la aplicación necesita.
+bool complementoAnticuado(String instalada) => _anterior(instalada, versionMinima);
+
+/// Si el complemento instalado puede abrir la página de extensiones.
+bool abreExtensiones(String? instalada) => instalada != null && !_anterior(instalada, '1.2.1');
+
+/// Si la versión [una] es anterior a [otra].
+bool _anterior(String una, String otra) {
   List<int> numeros(String v) => [for (final p in v.split('.')) int.tryParse(p) ?? 0];
-  final a = numeros(instalada), b = numeros(versionComplemento);
+  final a = numeros(una), b = numeros(otra);
   for (var i = 0; i < b.length; i++) {
     final x = i < a.length ? a[i] : 0;
     if (x != b[i]) return x < b[i];

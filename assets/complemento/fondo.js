@@ -99,6 +99,10 @@ async function deLaApp(m, remitente) {
   switch (m.tipo) {
     case 'consultar':
       return consultar(m, remitente);
+    case 'extensiones':
+      // Una página web no puede abrir esta dirección; el complemento, sí.
+      await chrome.tabs.create({ url: 'chrome://extensions' });
+      return { ok: true };
     case 'inicio':
     case 'cerrar':
       if (c?.app === remitente.tab.id) await cerrar();

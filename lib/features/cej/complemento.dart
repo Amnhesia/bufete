@@ -117,21 +117,34 @@ class _Instalar extends ConsumerWidget {
                       ),
                       const Paso(
                         2,
-                        'Abre una pestaña con la dirección chrome://extensions (en Edge, edge://extensions) y activa '
-                        '«Modo de desarrollador».',
+                        'Abre la página de extensiones y activa «Modo de desarrollador», arriba a la derecha.',
                       ),
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(24, 0, 0, 8),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: () async {
-                              await Clipboard.setData(const ClipboardData(text: 'chrome://extensions'));
-                              if (context.mounted) aviso(context, 'Dirección copiada: pégala en una pestaña nueva');
-                            },
-                            icon: const Icon(Icons.copy, size: 16),
-                            label: const Text('Copiar la dirección'),
-                          ),
+                        padding: const EdgeInsets.fromLTRB(30, 0, 0, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: () {
+                                if (abreExtensiones(version)) {
+                                  PuenteCej.instancia.enviar({'tipo': 'extensiones'});
+                                } else if (!abrirGuiaExtensiones()) {
+                                  aviso(context, 'Dirección copiada: pégala en una pestaña nueva');
+                                }
+                              },
+                              icon: const Icon(Icons.open_in_new, size: 18),
+                              label: const Text('Ir a las extensiones'),
+                            ),
+                            if (!abreExtensiones(version)) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                'El navegador no deja que una web entre sola ahí: el botón copia la dirección y abre '
+                                'una pestaña con las teclas que hay que pulsar. Con el complemento ya instalado, '
+                                'las próximas veces entra directo.',
+                                style: TextStyle(color: t.tenue, fontSize: 13),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                       Paso(
