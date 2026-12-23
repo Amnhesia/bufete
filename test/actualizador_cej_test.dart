@@ -76,13 +76,19 @@ void main() {
       (await repo.actuaciones('e1')).firstWhere((a) => a.delCej && a.texto.contains(parte));
   Future<void> reposo() => Future<void>.delayed(const Duration(milliseconds: 60));
 
-  ActualizadorCej actualizar(List<String> ids, {bool conDocumentos = true, IdentidadCej? Function()? identidad}) {
+  ActualizadorCej actualizar(
+    List<String> ids, {
+    bool conDocumentos = true,
+    bool dejarAbierta = false,
+    IdentidadCej? Function()? identidad,
+  }) {
     final a = ActualizadorCej(
       canal: canal,
       repo: repo,
       cola: [for (final id in ids) exp(id)],
       parteDe: (e) => 'PARTE',
       conDocumentos: conDocumentos,
+      dejarAbierta: dejarAbierta,
       identidad: identidad,
     )..iniciar();
     addTearDown(a.dispose);
@@ -365,12 +371,47 @@ void main() {
     expect(a.indice, 1);
     a.saltar();
     expect(a.indice, 2);
-    canal.responder(_detalle('01187-2026-0-1817-JP-FC-02', estado: 'ARCHIVO DEFINITIVO'));
+    canal.responder(_detalle('01187-2026-0-3207-JP-FC-02', estado: 'ARCHIVO DEFINITIVO'));
     await reposo();
     expect(a.fase, FaseCej.terminado);
     expect([for (final c in a.resultados) c.expediente.id], ['e1', 'e3']);
     expect(a.resultados.last.archivado, isTrue);
     expect(canal.tipos.where((t) => t == 'cerrar'), hasLength(1), reason: 'la ventana se cierra al final');
+  });
+
+  test('«Abrir el CEJ» pone los datos, guarda lo nuevo y deja su ventana abierta', () async {
+    final a = actualizar(['e1'], conDocumentos: false, dejarAbierta: true);
+    expect(canal.tipos, ['consultar']);
+    expect(canal.enviados.single['parte'], 'PARTE');
+    canal.responder(_detalle(_e1));
+    await reposo();
+    expect(a.fase, FaseCej.terminado);
+    expect(a.sigueAbierta, isTrue);
+    expect(canal.tipos, ['consultar', 'documentos']);
+    expect(canal.enviados.last['indices'], isEmpty, reason: 'solo cambia el aviso a «Listo»');
+    expect(canal.tipos, isNot(contains('cerrar')));
+  });
+
+  test('«Abrir el CEJ» con archivos: abierta si terminan, cerrada si se dejan a medias', () async {
+    final a = actualizar(['e1'], dejarAbierta: true);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    canal
+      ..responder({'tipo': 'documento', 'indice': 0, 'datos': _pdf})
+      ..responder({'tipo': 'documento', 'indice': 2, 'error': 'el CEJ respondió 500'})
+      ..responder({'tipo': 'documentos_fin'});
+    await reposo();
+    expect(a.sigueAbierta, isTrue);
+    expect(canal.tipos, ['consultar', 'documentos']);
+
+    canal.enviados.clear();
+    final b = actualizar(['e1'], dejarAbierta: true);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    expect(b.fase, FaseCej.documentos);
+    b.saltar();
+    expect(b.sigueAbierta, isFalse);
+    expect(canal.tipos.last, 'cerrar');
   });
 
   test('uno solo trae todos; en cola, como mucho quince, los más recientes', () async {

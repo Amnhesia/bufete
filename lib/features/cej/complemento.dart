@@ -90,8 +90,9 @@ class _Instalar extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const Text(
-                      'Una página web no puede leer otra, así que hace falta un complemento del navegador. '
-                      'Se instala una sola vez. Abre el CEJ al costado con el número puesto y, cuando escribes '
+                      'Una página web no puede escribir en otra ni leerla, así que para poner los datos en el CEJ hace '
+                      'falta un complemento del navegador. '
+                      'Se instala una sola vez en cada navegador. Abre el CEJ al costado con los datos puestos y, cuando escribes '
                       'el captcha, pasa los movimientos al expediente.',
                     ),
                     const SizedBox(height: 16),

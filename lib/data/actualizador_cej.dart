@@ -123,6 +123,7 @@ class ActualizadorCej extends ChangeNotifier {
     this.autorId,
     this.identidad,
     this.conDocumentos = true,
+    this.dejarAbierta = false,
     this.alGuardar,
   }) : assert(cola.isNotEmpty);
 
@@ -151,6 +152,9 @@ class ActualizadorCej extends ChangeNotifier {
   /// Traer también los archivos que falten en los actuados.
   bool conDocumentos;
 
+  /// Al terminar, la ventana del CEJ se queda abierta para mirarla.
+  final bool dejarAbierta;
+
   int get maximo => cola.length == 1 ? maximoDocumentos : maximoEnCola;
 
   int _indice = 0;
@@ -175,6 +179,12 @@ class ActualizadorCej extends ChangeNotifier {
   CambiosCej? _cambios;
   Map<int, (Actuacion, MovimientoCej)> _pedidos = {};
   int _seguidos = 0;
+
+  /// La persona cerró la ventana del CEJ.
+  bool _cerrada = false;
+
+  /// Al terminar, la ventana del CEJ sigue ahí, en el detalle del expediente.
+  bool sigueAbierta = false;
 
   void iniciar() {
     _escucha ??= canal.mensajes.listen((m) {
@@ -222,6 +232,7 @@ class ActualizadorCej extends ChangeNotifier {
     _pedidos = {};
     documentosPedidos = 0;
     _seguidos = 0;
+    _cerrada = false;
     if (n == null) {
       _id = null;
       return _pasar(FaseCej.detenido, 'El expediente no tiene un número del CEJ válido.');
@@ -253,7 +264,7 @@ class ActualizadorCej extends ChangeNotifier {
       _indice++;
       return _consultar();
     }
-    canal.enviar({'tipo': 'cerrar', 'id': _id});
+    if (!sigueAbierta) canal.enviar({'tipo': 'cerrar', 'id': _id});
     _id = null;
     _pasar(FaseCej.terminado);
   }
@@ -275,6 +286,7 @@ class ActualizadorCej extends ChangeNotifier {
         case 'documentos_fin':
           _terminarActual();
         case 'cerrada':
+          _cerrada = true;
           // Lo leído ya está guardado: solo faltaban archivos.
           if (_cambios != null) {
             _terminarActual();
@@ -300,6 +312,12 @@ class ActualizadorCej extends ChangeNotifier {
     final c = _cambios;
     if (c == null || resultados.contains(c)) return;
     resultados.add(c);
+    // Con archivos a medias hay que cerrarla: seguiría descargándolos.
+    sigueAbierta = dejarAbierta && !_cerrada && _pedidos.isEmpty;
+    // Sin nada que bajar, el aviso al pie del CEJ pasa a «Listo».
+    if (sigueAbierta && documentosPedidos == 0) {
+      canal.enviar({'tipo': 'documentos', 'id': _id, 'indices': const <int>[]});
+    }
     c.sinTraer += _pedidos.length;
     _pedidos = {};
     _siguiente();

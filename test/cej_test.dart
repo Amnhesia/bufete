@@ -53,6 +53,56 @@ void main() {
       expect('$n', '04127-2026-0-1801-JR-CI-05');
     });
 
+    test('el distrito judicial sale de los dos primeros dígitos; el resto es la sede', () {
+      // Códigos vistos en resoluciones publicadas de cada corte.
+      const casos = {
+        '0107': 'Amazonas', // Utcubamba
+        '0201': 'Áncash',
+        '0206': 'Áncash', // Huari
+        '0301': 'Apurímac',
+        '0401': 'Arequipa',
+        '0501': 'Ayacucho',
+        '0610': 'Cajamarca', // Chota
+        '0701': 'Callao',
+        '0801': 'Cañete',
+        '0901': 'Lima Norte',
+        '1007': 'Cusco', // Sicuani
+        '1101': 'Huancavelica',
+        '1201': 'Huánuco',
+        '1217': 'Huánuco', // Tingo María
+        '1308': 'Huaura',
+        '1401': 'Ica',
+        '1408': 'Ica', // Chincha
+        '1501': 'Junín',
+        '1505': 'Selva Central', // Chanchamayo
+        '1601': 'La Libertad',
+        '1706': 'Lambayeque',
+        '1801': 'Lima',
+        '1817': 'Lima', // juzgados comerciales
+        '1903': 'Loreto',
+        '2001': 'Piura',
+        '2101': 'Puno',
+        '2111': 'Puno', // Juliaca
+        '2201': 'San Martín',
+        '2208': 'San Martín', // Tarapoto
+        '2301': 'Tacna',
+        '2402': 'Ucayali',
+        '2501': 'Santa',
+        '2601': 'Tumbes',
+        '2701': 'Madre de Dios',
+        '2801': 'Moquegua',
+        '2901': 'Pasco',
+        '3002': 'Lima Sur',
+        '3101': 'Sullana',
+        '3207': 'Lima Este',
+        '3301': 'Puente Piedra - Ventanilla',
+        '3401': 'Selva Central',
+      };
+      casos.forEach((codigo, nombre) => expect(distritoJudicial(codigo), nombre, reason: codigo));
+      expect(distritoJudicial('5001'), isNull);
+      expect(NumeroCej.leer('00001-2020-0-9999-JR-CI-01')!.distritoNombre, 'Distrito 9999');
+    });
+
     test('lo que no es un número judicial no se acepta', () {
       for (final t in [null, '', 'Carpeta fiscal 506-2026', 'Exp. 125-2026-LIMA', 'Notaría Ruiz, kardex 4411']) {
         expect(NumeroCej.leer(t), isNull, reason: '$t');

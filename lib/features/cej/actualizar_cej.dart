@@ -16,23 +16,39 @@ import 'complemento.dart';
 import 'identidad_cej.dart';
 
 /// Actualiza desde el CEJ los expedientes de la [lista], de uno en uno. Si el
-/// navegador no tiene el complemento, primero explica cómo instalarlo.
-Future<void> actualizarDesdeCej(BuildContext context, WidgetRef ref, List<Expediente> lista) async {
+/// navegador no tiene el complemento, primero explica cómo instalarlo. Con
+/// [dejarAbierta], la ventana del CEJ no se cierra al terminar.
+Future<void> actualizarDesdeCej(
+  BuildContext context,
+  WidgetRef ref,
+  List<Expediente> lista, {
+  bool dejarAbierta = false,
+}) async {
   if (lista.isEmpty) return;
   final version = ref.read(complementoCejProvider);
   if (version == null || complementoAnticuado(version)) {
     final listo = await instalarComplemento(context, expediente: lista.length == 1 ? lista.first : null);
     if (!listo || !context.mounted) return;
   }
-  await showDialog<void>(context: context, barrierDismissible: false, builder: (_) => _Actualizar(lista));
+  await showDialog<void>(context: context, barrierDismissible: false, builder: (_) => _Actualizar(lista, dejarAbierta));
+}
+
+/// Abre el CEJ con los datos de [e] ya puestos y lo deja abierto. En el
+/// teléfono no hay complementos: se abre sin más.
+Future<void> abrirEnCej(BuildContext context, WidgetRef ref, Expediente e) async {
+  if (ref.read(complementoCejProvider) == null && MediaQuery.sizeOf(context).width < 700) {
+    return abrirCejAlCostado(urlCej);
+  }
+  await actualizarDesdeCej(context, ref, [e], dejarAbierta: true);
 }
 
 const _claveDocumentos = 'bufete.cej.documentos';
 
 class _Actualizar extends ConsumerStatefulWidget {
-  const _Actualizar(this.lista);
+  const _Actualizar(this.lista, this.dejarAbierta);
 
   final List<Expediente> lista;
+  final bool dejarAbierta;
 
   @override
   ConsumerState<_Actualizar> createState() => _ActualizarState();
@@ -53,6 +69,7 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
       autorId: ref.read(usuarioProvider)?.id,
       identidad: () => contenedor.read(identidadCejProvider),
       conDocumentos: ref.read(prefsProvider).getBool(_claveDocumentos) ?? true,
+      dejarAbierta: widget.dejarAbierta,
       alGuardar: (e) => refrescarCej(contenedor, e.id),
     )..iniciar();
   }
@@ -97,7 +114,11 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
                       children: [
                         Expanded(
                           child: Text(
-                            terminado ? 'Resultado del CEJ' : 'Actualizar desde el CEJ',
+                            terminado
+                                ? 'Resultado del CEJ'
+                                : widget.dejarAbierta
+                                ? 'Abrir el CEJ'
+                                : 'Actualizar desde el CEJ',
                             style: Theme.of(context).textTheme.titleLarge,
                           ),
                         ),
@@ -109,7 +130,9 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
                   Flexible(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(24),
-                      child: terminado ? _Resultado(_a.resultados, total: widget.lista.length) : _enCurso(context),
+                      child: terminado
+                          ? _Resultado(_a.resultados, total: widget.lista.length, abierta: _a.sigueAbierta)
+                          : _enCurso(context),
                     ),
                   ),
                   const Divider(),
@@ -324,10 +347,13 @@ class _Estado extends StatelessWidget {
 }
 
 class _Resultado extends StatelessWidget {
-  const _Resultado(this.lista, {required this.total});
+  const _Resultado(this.lista, {required this.total, required this.abierta});
 
   final List<CambiosCej> lista;
   final int total;
+
+  /// La ventana del CEJ sigue abierta en el expediente.
+  final bool abierta;
 
   @override
   Widget build(BuildContext context) {
@@ -338,6 +364,10 @@ class _Resultado extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (lista.isEmpty) const Text('No se actualizó ningún expediente.'),
+        if (abierta) ...[
+          Text('La ventana del CEJ sigue abierta en este expediente.', style: TextStyle(color: t.tenue)),
+          const SizedBox(height: 14),
+        ],
         for (final (i, c) in orden.indexed) ...[if (i > 0) const Divider(height: 32), _Cambios(c)],
         if (lista.isNotEmpty && lista.length < total) ...[
           const Divider(height: 32),

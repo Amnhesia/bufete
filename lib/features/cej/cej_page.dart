@@ -43,10 +43,13 @@ class _CejPageState extends ConsumerState<CejPage> {
           'Seguimiento del CEJ',
           subtitulo: 'Consulta de Expedientes Judiciales del Poder Judicial',
           acciones: [
-            OutlinedButton.icon(
-              onPressed: () => abrirCejAlCostado(urlCej),
-              icon: const Icon(Icons.open_in_new, size: 18),
-              label: const Text('Abrir el CEJ'),
+            Tooltip(
+              message: 'Para buscar cualquier otro expediente. Los de la lista se abren con sus datos puestos.',
+              child: OutlinedButton.icon(
+                onPressed: () => abrirCejAlCostado(urlCej),
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: const Text('CEJ sin datos'),
+              ),
             ),
           ],
         ),

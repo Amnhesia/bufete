@@ -57,7 +57,7 @@ class NumeroCej {
     );
   }
 
-  String get distritoNombre => distritosJudiciales[distrito] ?? 'Distrito $distrito';
+  String get distritoNombre => distritoJudicial(distrito) ?? 'Distrito $distrito';
 
   String get organoNombre => switch (organo) {
         'JR' => 'Juzgado especializado o mixto',
@@ -89,39 +89,52 @@ class NumeroCej {
   String toString() => '$numero-$anio-$incidente-$distrito-$organo-$especialidad-$juzgado';
 }
 
-/// Códigos de los distritos judiciales más habituales.
-const distritosJudiciales = {
-  '0101': 'Amazonas',
-  '0201': 'Áncash',
-  '0301': 'Apurímac',
-  '0401': 'Arequipa',
-  '0501': 'Ayacucho',
-  '0601': 'Cajamarca',
-  '0701': 'Callao',
-  '0801': 'Cusco',
-  '0901': 'Huancavelica',
-  '1001': 'Huánuco',
-  '1101': 'Ica',
-  '1201': 'Junín',
-  '1301': 'La Libertad',
-  '1401': 'Lambayeque',
-  '1601': 'Loreto',
-  '1701': 'Madre de Dios',
-  '1801': 'Lima',
-  '1817': 'Lima Este',
-  '1826': 'Lima Sur',
-  '1903': 'Lima Norte',
-  '2001': 'Piura',
-  '2101': 'Puno',
-  '2201': 'San Martín',
-  '2301': 'Tacna',
-  '2401': 'Tumbes',
-  '2501': 'Ucayali',
-  '2701': 'Santa',
-  '2801': 'Sullana',
-  '3001': 'Ventanilla',
-  '3101': 'Lima Noroeste',
+/// Distritos judiciales por los dos primeros dígitos del código. Los otros dos
+/// son la sede: 1001 es la ciudad del Cusco y 1007, Sicuani.
+const _distritos = {
+  '01': 'Amazonas',
+  '02': 'Áncash',
+  '03': 'Apurímac',
+  '04': 'Arequipa',
+  '05': 'Ayacucho',
+  '06': 'Cajamarca',
+  '07': 'Callao',
+  '08': 'Cañete',
+  '09': 'Lima Norte',
+  '10': 'Cusco',
+  '11': 'Huancavelica',
+  '12': 'Huánuco',
+  '13': 'Huaura',
+  '14': 'Ica',
+  '15': 'Junín',
+  '16': 'La Libertad',
+  '17': 'Lambayeque',
+  '18': 'Lima',
+  '19': 'Loreto',
+  '20': 'Piura',
+  '21': 'Puno',
+  '22': 'San Martín',
+  '23': 'Tacna',
+  '24': 'Ucayali',
+  '25': 'Santa',
+  '26': 'Tumbes',
+  '27': 'Madre de Dios',
+  '28': 'Moquegua',
+  '29': 'Pasco',
+  '30': 'Lima Sur',
+  '31': 'Sullana',
+  '32': 'Lima Este',
+  '33': 'Puente Piedra - Ventanilla',
+  '34': 'Selva Central',
 };
+
+/// Chanchamayo se numeró dentro de Junín hasta que tuvo corte propia.
+const _sedesTrasladadas = {'1505': 'Selva Central'};
+
+/// Nombre del distrito judicial de un código de cuatro dígitos; null si no se
+/// conoce (los de la justicia penal nacional, por ejemplo).
+String? distritoJudicial(String codigo) =>
+    _sedesTrasladadas[codigo] ?? (codigo.length == 4 ? _distritos[codigo.substring(0, 2)] : null);
 
 /// Un movimiento del expediente tal como aparece en el CEJ.
 class MovimientoCej {

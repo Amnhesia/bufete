@@ -8,7 +8,6 @@ import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/novedades.dart';
 import '../../data/providers.dart';
-import '../../data/puente_cej.dart';
 import '../../data/seguimiento_cej.dart';
 import '../../widgets/comunes.dart';
 import '../calendario/plazo_form.dart';
@@ -92,7 +91,7 @@ class PanelCej extends ConsumerWidget {
             label: const Text('Actualizar'),
           ),
           OutlinedButton.icon(
-            onPressed: () => abrirCejAlCostado(urlCej),
+            onPressed: () => abrirEnCej(context, ref, e),
             icon: const Icon(Icons.open_in_new, size: 18),
             label: const Text('Abrir el CEJ'),
           ),
@@ -108,9 +107,10 @@ class PanelCej extends ConsumerWidget {
         ]),
         const SizedBox(height: 10),
         Text(
-          '«Actualizar» abre el CEJ al costado con el número puesto: escribes el código de la imagen y lo nuevo '
-          '(estado, especialista, escritos y resoluciones) queda en el expediente, con el archivo de cada actuado '
-          'que el CEJ deje descargar. '
+          '«Actualizar» y «Abrir el CEJ» abren el CEJ al costado con los datos puestos: escribes el código de la '
+          'imagen y lo nuevo (estado, especialista, escritos y resoluciones) queda en el expediente, con el archivo de '
+          'cada actuado que el CEJ deje descargar. «Actualizar» cierra esa ventana al terminar; «Abrir el CEJ» la deja '
+          'abierta para mirarla. '
           'También puedes copiar el detalle del CEJ (Ctrl+A) y pegarlo. Lo repetido se ignora.',
           style: TextStyle(color: t.tenue, fontSize: 12),
         ),

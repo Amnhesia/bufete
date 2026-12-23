@@ -25,10 +25,14 @@ String _enLetras(DateTime d) => formatearValor(DateTime(d.year, d.month, d.day).
 
 /// «Corte Superior de Justicia de Lima», «… del Callao», «… del Santa».
 String? _corteSuperior(NumeroCej? n) {
-  final nombre = n == null ? null : distritosJudiciales[n.distrito];
+  final nombre = n == null ? null : distritoJudicial(n.distrito);
   if (nombre == null) return null;
-  final del = nombre == 'Callao' || nombre == 'Santa';
-  return 'Corte Superior de Justicia ${del ? 'del' : 'de'} $nombre';
+  final de = switch (nombre) {
+    'Callao' || 'Santa' => 'del',
+    'Selva Central' => 'de la',
+    _ => 'de',
+  };
+  return 'Corte Superior de Justicia $de $nombre';
 }
 
 /// Valores de los campos automáticos para un expediente concreto.
@@ -71,7 +75,7 @@ Map<String, String> valoresAutomaticos({
     'expediente.juzgado': expediente?.organo?.toUpperCase(),
     'expediente.organo': expediente?.organo,
     'expediente.corte_superior': _corteSuperior(cej),
-    'expediente.distrito_judicial': cej == null ? null : distritosJudiciales[cej.distrito],
+    'expediente.distrito_judicial': cej == null ? null : distritoJudicial(cej.distrito),
     'expediente.especialidad': cej?.especialidadNombre,
     'expediente.año': cej?.anio,
     'expediente.especialista': expediente?.especialista,

@@ -227,8 +227,10 @@ void main() {
         hoy: _hoy,
       )['expediente.corte_superior'];
       expect(corte('00123-2026-0-0701-JR-CI-01'), 'Corte Superior de Justicia del Callao');
-      expect(corte('00123-2026-0-2701-JR-CI-01'), 'Corte Superior de Justicia del Santa');
-      expect(corte('00123-2026-0-1817-JP-FC-02'), 'Corte Superior de Justicia de Lima Este');
+      expect(corte('00123-2026-0-2501-JR-CI-01'), 'Corte Superior de Justicia del Santa');
+      expect(corte('00123-2026-0-3207-JP-FC-02'), 'Corte Superior de Justicia de Lima Este');
+      expect(corte('00123-2026-0-1007-JR-CI-01'), 'Corte Superior de Justicia de Cusco');
+      expect(corte('00123-2026-0-3401-JR-CI-01'), 'Corte Superior de Justicia de la Selva Central');
       // Distrito desconocido o número mal escrito: mejor nada que un nombre inventado.
       expect(corte('00123-2026-0-9999-JR-CI-01'), isNull);
       expect(
