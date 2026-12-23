@@ -3,15 +3,36 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/documento.dart';
 import '../../../core/membrete_docx.dart';
 import '../../../core/tema.dart';
+import 'controlador.dart';
 
 /// Margen que se está moviendo y por dónde va, para dibujar la línea en la hoja.
 typedef GuiaMargen = ({Borde borde, double puntos});
 
+/// Lo que se puede arrastrar en la regla. Los márgenes son de todo el escrito;
+/// las sangrías, solo de los párrafos seleccionados.
+enum Tirador {
+  margenInicio,
+  margenFin,
+  izquierda,
+  derecha,
+  primera;
+
+  bool get esMargen => this == margenInicio || this == margenFin;
+
+  /// Crece hacia dentro de la hoja desde el borde derecho o el inferior.
+  bool get alReves => this == margenFin || this == derecha;
+}
+
 /// Regla en centímetros con los márgenes de la hoja, como la de Word: el cero
 /// está donde empieza el texto y lo gris es margen. Los tiradores se arrastran;
 /// el cambio se aplica al soltar. Con doble clic se escriben medidas exactas.
+///
+/// Con [parrafo] aparecen los triángulos de sangría, que solo mueven lo
+/// seleccionado. Mientras haya texto seleccionado se quitan los tiradores de
+/// los márgenes laterales, para que arrastrar no cambie el resto del escrito.
 class Regla extends StatefulWidget {
   const Regla({
     super.key,
@@ -22,6 +43,9 @@ class Regla extends StatefulWidget {
     required this.guia,
     this.vertical = false,
     this.onExacto,
+    this.parrafo,
+    this.onSangria,
+    this.onSangriasExactas,
   });
 
   static const grosor = 20.0;
@@ -36,13 +60,21 @@ class Regla extends StatefulWidget {
   final bool vertical;
   final VoidCallback? onExacto;
 
+  /// Sangrías de lo seleccionado; null mientras no se haya entrado en la hoja.
+  final MedidasParrafo? parrafo;
+  final void Function(Tirador cual, double puntos)? onSangria;
+  final VoidCallback? onSangriasExactas;
+
   @override
   State<Regla> createState() => _ReglaState();
 }
 
+/// Texto que queda como poco entre las dos sangrías.
+const _textoMinimo = 2 * puntosPorCm;
+
 class _ReglaState extends State<Regla> {
-  Borde? _moviendo;
-  Borde? _encima;
+  Tirador? _moviendo;
+  Tirador? _encima;
 
   /// Sin redondear, para que el tirador siga al ratón.
   double _crudo = 0;
@@ -50,53 +82,87 @@ class _ReglaState extends State<Regla> {
 
   Borde get _inicio => widget.vertical ? Borde.superior : Borde.izquierdo;
   Borde get _fin => widget.vertical ? Borde.inferior : Borde.derecho;
+  Borde _borde(Tirador t) => t == Tirador.margenInicio ? _inicio : _fin;
 
-  double _de(Borde b) => _moviendo == b ? _valor : widget.hoja.margenes.de(b);
+  /// Medida puesta en el documento.
+  double _puesto(Tirador t) => switch (t) {
+    Tirador.margenInicio => widget.hoja.margenes.de(_inicio),
+    Tirador.margenFin => widget.hoja.margenes.de(_fin),
+    Tirador.izquierda => widget.parrafo?.izquierda ?? 0,
+    Tirador.derecha => widget.parrafo?.derecha ?? 0,
+    Tirador.primera => widget.parrafo?.primera ?? 0,
+  };
 
-  double _ajustar(Borde b, double puntos) {
-    final (minimo, maximo) = widget.limites(b);
-    return alMilimetro(puntos).clamp(minimo, maximo);
+  double _de(Tirador t) => _moviendo == t ? _valor : _puesto(t);
+
+  /// A cuántos puntos del borde de la hoja va el tirador.
+  double _desdeElBorde(Tirador t) => switch (t) {
+    Tirador.margenInicio || Tirador.margenFin => _de(t),
+    Tirador.izquierda => _de(Tirador.margenInicio) + _de(t) + (widget.parrafo?.lista ?? false ? anchoVineta : 0),
+    Tirador.primera => _de(Tirador.margenInicio) + _de(Tirador.izquierda) + _de(t),
+    Tirador.derecha => _de(Tirador.margenFin) + _de(t),
+  };
+
+  double _ajustar(Tirador t, double puntos) {
+    if (t.esMargen) {
+      final (minimo, maximo) = widget.limites(_borde(t));
+      return alMilimetro(puntos).clamp(minimo, maximo);
+    }
+    final m = widget.hoja.margenes;
+    var sitio = widget.hoja.ancho - m.izquierdo - m.derecho - _textoMinimo;
+    for (final otro in const [Tirador.izquierda, Tirador.derecha, Tirador.primera]) {
+      if (otro != t) sitio -= _puesto(otro);
+    }
+    return alMilimetro(puntos).clamp(0, math.max(0, sitio));
   }
 
-  void _empezar(Borde b) => setState(() {
-    _moviendo = b;
-    _valor = _crudo = widget.hoja.margenes.de(b);
-    widget.guia.value = (borde: b, puntos: _valor);
+  void _guiar(Tirador t) => widget.guia.value = (borde: t.alReves ? _fin : _inicio, puntos: _desdeElBorde(t));
+
+  void _empezar(Tirador t) => setState(() {
+    _moviendo = t;
+    _valor = _crudo = _puesto(t);
+    _guiar(t);
   });
 
   void _mover(double pixeles) {
-    final b = _moviendo;
-    if (b == null) return;
-    // El margen derecho y el inferior crecen hacia dentro.
-    _crudo += (b == _inicio ? pixeles : -pixeles) / widget.escala;
-    setState(() => _valor = _ajustar(b, _crudo));
-    widget.guia.value = (borde: b, puntos: _valor);
+    final t = _moviendo;
+    if (t == null) return;
+    _crudo += (t.alReves ? -pixeles : pixeles) / widget.escala;
+    setState(() => _valor = _ajustar(t, _crudo));
+    _guiar(t);
   }
 
   void _soltar({bool aplicar = true}) {
-    final b = _moviendo;
-    if (b == null) return;
-    final cambia = aplicar && (_valor - widget.hoja.margenes.de(b)).abs() > .01;
+    final t = _moviendo;
+    if (t == null) return;
+    // Con sangrías distintas, soltar en el sitio del primero iguala el resto.
+    final igualar = !t.esMargen && (widget.parrafo?.distintas ?? false) && _crudo != _puesto(t);
+    final cambia = aplicar && (igualar || (_valor - _puesto(t)).abs() > .01);
     setState(() => _moviendo = null);
     widget.guia.value = null;
-    if (cambia) widget.onCambio(b, _valor);
+    if (cambia) _aplicar(t, _valor);
   }
 
-  void _paso(Borde b, int milimetros) {
-    final antes = widget.hoja.margenes.de(b);
-    final ahora = _ajustar(b, antes + milimetros * puntosPorCm / 10);
-    if (ahora != antes) widget.onCambio(b, ahora);
+  void _aplicar(Tirador t, double puntos) =>
+      t.esMargen ? widget.onCambio(_borde(t), puntos) : widget.onSangria?.call(t, puntos);
+
+  void _paso(Tirador t, int milimetros) {
+    final antes = _puesto(t);
+    final ahora = _ajustar(t, antes + milimetros * puntosPorCm / 10);
+    if (ahora != antes) _aplicar(t, ahora);
   }
 
   @override
   Widget build(BuildContext context) {
     final t = Tonos.of(context);
     final esquema = Theme.of(context).colorScheme;
+    final p = widget.parrafo;
     return LayoutBuilder(
       builder: (context, c) {
         final largo = widget.vertical ? c.maxHeight : c.maxWidth;
-        final inicio = _de(_inicio) * widget.escala;
-        final fin = largo - _de(_fin) * widget.escala;
+        double en(Tirador x) => x.alReves ? largo - _desdeElBorde(x) * widget.escala : _desdeElBorde(x) * widget.escala;
+        final inicio = en(Tirador.margenInicio);
+        final fin = en(Tirador.margenFin);
         return Stack(
           clipBehavior: Clip.none,
           children: [
@@ -118,58 +184,98 @@ class _ReglaState extends State<Regla> {
                 ),
               ),
             ),
-            _tirador(_inicio, inicio, t, esquema),
-            _tirador(_fin, fin, t, esquema),
+            // Al lado de los triángulos el tirador del margen va en lo gris.
+            if (p == null || !p.seleccion || (_moviendo?.esMargen ?? false)) ...[
+              _tirador(Tirador.margenInicio, inicio - (p == null ? 0 : _apartado), t, esquema),
+              _tirador(Tirador.margenFin, fin + (p == null ? 0 : _apartado), t, esquema),
+            ],
+            if (p != null) ...[
+              _tirador(Tirador.derecha, en(Tirador.derecha), t, esquema),
+              _tirador(Tirador.izquierda, en(Tirador.izquierda), t, esquema),
+              if (!p.lista) _tirador(Tirador.primera, en(Tirador.primera), t, esquema),
+            ],
           ],
         );
       },
     );
   }
 
-  Widget _tirador(Borde b, double donde, Tonos t, ColorScheme esquema) {
-    const zona = 16.0;
-    final activo = _moviendo == b;
-    final barra = Container(
-      width: widget.vertical ? Regla.grosor - 2 : 5,
-      height: widget.vertical ? 5 : Regla.grosor - 2,
-      decoration: BoxDecoration(
-        color: activo || _encima == b ? esquema.primary : t.tenue,
-        borderRadius: BorderRadius.circular(2.5),
-        border: Border.all(color: esquema.surface),
-      ),
-    );
-    final nombre = 'Margen ${b.etiqueta.toLowerCase()}';
+  static const _apartado = 10.0;
+
+  String _nombre(Tirador x) => switch (x) {
+    Tirador.izquierda => 'Sangría izquierda',
+    Tirador.derecha => 'Sangría derecha',
+    Tirador.primera => 'Sangría de primera línea',
+    _ => 'Margen ${_borde(x).etiqueta.toLowerCase()}',
+  };
+
+  String _alcance(Tirador x) {
+    final p = widget.parrafo;
+    if (x.esMargen || p == null) return 'todo el escrito';
+    if (p.parrafos > 1) return '${p.parrafos} párrafos';
+    return p.seleccion ? 'el párrafo seleccionado' : 'este párrafo';
+  }
+
+  Widget _tirador(Tirador x, double donde, Tonos t, ColorScheme esquema) {
+    final zona = x.esMargen ? 14.0 : 16.0;
+    final activo = _moviendo == x;
+    final color = activo || _encima == x ? esquema.primary : t.tenue;
+    final Widget dibujo = x.esMargen
+        ? Container(
+            width: widget.vertical ? Regla.grosor - 2 : 5,
+            height: widget.vertical ? 5 : Regla.grosor - 2,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(2.5),
+              border: Border.all(color: esquema.surface),
+            ),
+          )
+        : CustomPaint(
+            size: const Size(13, 9),
+            painter: _Triangulo(
+              color: color,
+              borde: esquema.surface,
+              haciaAbajo: x == Tirador.primera,
+              hueco: widget.parrafo?.distintas ?? false,
+            ),
+          );
+    final nombre = _nombre(x);
     void arrastre(DragUpdateDetails d) => _mover(d.primaryDelta ?? 0);
     void fin(DragEndDetails _) => _soltar();
 
     final control = Semantics(
-      label: nombre,
-      value: enCm(_de(b)),
-      increasedValue: enCm(_ajustar(b, _de(b) + puntosPorCm / 10)),
-      decreasedValue: enCm(_ajustar(b, _de(b) - puntosPorCm / 10)),
-      onIncrease: () => _paso(b, 1),
-      onDecrease: () => _paso(b, -1),
+      label: '$nombre, ${_alcance(x)}',
+      value: enCm(_de(x)),
+      increasedValue: enCm(_ajustar(x, _de(x) + puntosPorCm / 10)),
+      decreasedValue: enCm(_ajustar(x, _de(x) - puntosPorCm / 10)),
+      onIncrease: () => _paso(x, 1),
+      onDecrease: () => _paso(x, -1),
       child: MouseRegion(
         cursor: widget.vertical ? SystemMouseCursors.resizeUpDown : SystemMouseCursors.resizeLeftRight,
-        onEnter: (_) => setState(() => _encima = b),
-        onExit: (_) => setState(() => _encima = null),
+        onEnter: (_) => setState(() => _encima = x),
+        onExit: (_) => setState(() => _encima = _encima == x ? null : _encima),
         child: Tooltip(
           // Nunca vacío: el aviso cambiaría de forma y se cortaría el arrastre.
-          message: '$nombre: ${enCm(_de(b))}. Arrastra para cambiarlo.',
+          message: '$nombre: ${enCm(_de(x))}. Arrastra para cambiar ${_alcance(x)}.',
           waitDuration: const Duration(milliseconds: 500),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             dragStartBehavior: DragStartBehavior.down,
-            onDoubleTap: widget.onExacto,
-            onHorizontalDragStart: widget.vertical ? null : (_) => _empezar(b),
+            onDoubleTap: x.esMargen ? widget.onExacto : widget.onSangriasExactas,
+            onHorizontalDragStart: widget.vertical ? null : (_) => _empezar(x),
             onHorizontalDragUpdate: widget.vertical ? null : arrastre,
             onHorizontalDragEnd: widget.vertical ? null : fin,
             onHorizontalDragCancel: widget.vertical ? null : () => _soltar(aplicar: false),
-            onVerticalDragStart: widget.vertical ? (_) => _empezar(b) : null,
+            onVerticalDragStart: widget.vertical ? (_) => _empezar(x) : null,
             onVerticalDragUpdate: widget.vertical ? arrastre : null,
             onVerticalDragEnd: widget.vertical ? fin : null,
             onVerticalDragCancel: widget.vertical ? () => _soltar(aplicar: false) : null,
-            child: Center(child: barra),
+            child: Align(
+              alignment: x.esMargen
+                  ? Alignment.center
+                  : (x == Tirador.primera ? Alignment.topCenter : Alignment.bottomCenter),
+              child: dibujo,
+            ),
           ),
         ),
       ),
@@ -180,43 +286,86 @@ class _ReglaState extends State<Regla> {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(color: const Color(0xFF1E2530), borderRadius: BorderRadius.circular(4)),
         child: Text(
-          enCm(_de(b)),
+          x.esMargen ? enCm(_de(x)) : '${enCm(_de(x))} · ${_alcance(x)}',
           softWrap: false,
           style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
         ),
       ),
     );
 
-    return widget.vertical
-        ? Positioned(
-            key: ValueKey(b),
-            top: donde - zona / 2,
-            left: 0,
-            right: 0,
-            height: zona,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(child: control),
-                if (activo) Positioned(left: Regla.grosor + 6, top: -5, child: etiqueta),
-              ],
+    if (widget.vertical) {
+      return Positioned(
+        key: ValueKey(x),
+        top: donde - zona / 2,
+        left: 0,
+        right: 0,
+        height: zona,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(child: control),
+            if (activo) Positioned(left: Regla.grosor + 6, top: -5, child: etiqueta),
+          ],
+        ),
+      );
+    }
+    // La primera línea ocupa la mitad de arriba y las otras la de abajo: con
+    // la misma medida quedan una encima de la otra.
+    final arriba = x == Tirador.izquierda ? Regla.grosor / 2 : 0.0;
+    final alto = x == Tirador.izquierda || x == Tirador.primera ? Regla.grosor / 2 : Regla.grosor;
+    return Positioned(
+      key: ValueKey(x),
+      left: donde - zona / 2,
+      top: arriba,
+      height: alto,
+      width: zona,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(child: control),
+          if (activo)
+            Positioned(
+              left: x.alReves && !x.esMargen ? null : zona + 2,
+              right: x.alReves && !x.esMargen ? zona + 2 : null,
+              top: Regla.grosor + 6 - arriba,
+              child: etiqueta,
             ),
-          )
-        : Positioned(
-            key: ValueKey(b),
-            left: donde - zona / 2,
-            top: 0,
-            bottom: 0,
-            width: zona,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(child: control),
-                if (activo) Positioned(left: zona + 2, top: Regla.grosor + 6, child: etiqueta),
-              ],
-            ),
-          );
+        ],
+      ),
+    );
   }
+}
+
+class _Triangulo extends CustomPainter {
+  const _Triangulo({required this.color, required this.borde, required this.haciaAbajo, required this.hueco});
+
+  final Color color;
+  final Color borde;
+  final bool haciaAbajo;
+
+  /// Los párrafos seleccionados no miden lo mismo.
+  final bool hueco;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Casita: la punta señala la medida.
+    final (w, h) = (size.width, size.height);
+    final pts = [Offset(w / 2, 0), Offset(w - 1, h * .5), Offset(w - 1, h), Offset(1, h), Offset(1, h * .5)];
+    final forma = Path()..addPolygon([for (final o in pts) haciaAbajo ? Offset(o.dx, h - o.dy) : o], true);
+    canvas
+      ..drawPath(forma, Paint()..color = hueco ? borde : color)
+      ..drawPath(
+        forma,
+        Paint()
+          ..color = hueco ? color : borde
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
+  }
+
+  @override
+  bool shouldRepaint(_Triangulo o) =>
+      o.color != color || o.borde != borde || o.haciaAbajo != haciaAbajo || o.hueco != hueco;
 }
 
 class _Marcas extends CustomPainter {

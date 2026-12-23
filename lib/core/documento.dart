@@ -27,6 +27,7 @@ class Estilo {
     this.tamano,
     this.color,
     this.fondo,
+    this.posicion,
   });
 
   final bool negrita;
@@ -42,6 +43,9 @@ class Estilo {
   final String? color;
   final String? fondo;
 
+  /// `sub` o `super`; null, en la línea.
+  final String? posicion;
+
   Estilo copyWith({bool? negrita, bool? subrayado}) => Estilo(
         negrita: negrita ?? this.negrita,
         cursiva: cursiva,
@@ -51,6 +55,7 @@ class Estilo {
         tamano: tamano,
         color: color,
         fondo: fondo,
+        posicion: posicion,
       );
 
   Map<String, dynamic> aDelta() => {
@@ -62,6 +67,7 @@ class Estilo {
         if (tamano != null) 'size': _num(tamano!),
         'color': ?color,
         'background': ?fondo,
+        'script': ?posicion,
       };
 
   factory Estilo.deDelta(Map<String, dynamic> a) => Estilo(
@@ -73,10 +79,29 @@ class Estilo {
         tamano: a['size'] == null ? null : double.tryParse('${a['size']}'),
         color: a['color'] as String?,
         fondo: a['background'] as String?,
+        posicion: a['script'] as String?,
       );
 }
 
 String _num(double v) => v == v.roundToDouble() ? '${v.toInt()}' : '$v';
+
+/// Lo que ocupa un nivel de sangría o un tabulador, en puntos (1,27 cm).
+const pasoSangria = 36.0;
+
+/// Sitio que ocupa la viñeta o el número de una lista, en puntos.
+const anchoVineta = 18.0;
+
+/// Sangrías puestas con la regla. No son atributos de Quill: van en el salto
+/// de línea, como los demás de párrafo, y en puntos.
+const claveIzquierda = 'sangria-izquierda';
+const claveDerecha = 'sangria-derecha';
+const clavePrimera = 'sangria-primera';
+
+/// Redondea a centésimas para no guardar ni comparar ruido de coma flotante.
+num medidaDelta(double v) {
+  final r = (v * 100).round() / 100;
+  return r == r.roundToDouble() ? r.toInt() : r;
+}
 
 class Tramo {
   const Tramo(this.texto, {this.estilo = const Estilo(), this.pendiente});
@@ -95,6 +120,9 @@ class Parrafo {
     this.lista,
     this.sangria = 0,
     this.interlineado,
+    this.izquierda = 0,
+    this.derecha = 0,
+    this.primera = 0,
   });
 
   final List<Tramo> tramos;
@@ -105,8 +133,46 @@ class Parrafo {
   final int sangria;
   final double? interlineado;
 
+  /// Sangrías en puntos. La izquierda se suma a los niveles de [sangria]; la
+  /// de primera línea se escribe en el editor como un tabulador al principio.
+  final double izquierda;
+  final double derecha;
+  final double primera;
+
+  /// Dónde empieza el texto, sin contar la primera línea ni la viñeta.
+  double get inicio {
+    final v = sangria * pasoSangria + izquierda;
+    return v < 0 ? 0 : v;
+  }
+
   String get texto => tramos.map((t) => t.texto).join();
   bool get vacio => texto.trim().isEmpty;
+}
+
+/// Número de un punto de lista según su nivel: 1., a., i.
+String numeroLista(int n, int nivel) {
+  switch (nivel % 3) {
+    case 1:
+      var s = '';
+      for (var v = n; v > 0; v = (v - 1) ~/ 26) {
+        s = String.fromCharCode(97 + (v - 1) % 26) + s;
+      }
+      return s;
+    case 2:
+      const romanos = [
+        (1000, 'm'), (900, 'cm'), (500, 'd'), (400, 'cd'), (100, 'c'), (90, 'xc'), //
+        (50, 'l'), (40, 'xl'), (10, 'x'), (9, 'ix'), (5, 'v'), (4, 'iv'), (1, 'i'),
+      ];
+      var s = '';
+      var v = n;
+      for (final (valor, letras) in romanos) {
+        for (; v >= valor; v -= valor) {
+          s += letras;
+        }
+      }
+      return s;
+  }
+  return '$n';
 }
 
 String textoPlano(List<Parrafo> parrafos) => parrafos.map((p) => p.texto).join('\n');
@@ -172,23 +238,38 @@ const fondoPendiente = '#fde4b8';
 List<Map<String, dynamic>> aDelta(List<Parrafo> parrafos) {
   final ops = <Map<String, dynamic>>[];
   for (final p in parrafos) {
+    final primera = p.lista == null && p.primera > 0;
+    if (primera) ops.add({'insert': '\t'});
     for (final t in p.tramos) {
       if (t.texto.isEmpty) continue;
       final a = t.estilo.aDelta();
       if (t.pendiente != null) a['background'] = fondoPendiente;
       ops.add({'insert': t.texto, if (a.isNotEmpty) 'attributes': a});
     }
-    final bloque = {
-      if (p.alineacion != Alineacion.izquierda) 'align': p.alineacion.valor,
-      'list': ?p.lista,
+    final medidas = {
       if (p.sangria > 0) 'indent': p.sangria,
       'line-height': ?p.interlineado,
+      if (p.izquierda != 0) claveIzquierda: medidaDelta(p.izquierda),
+      if (p.derecha != 0) claveDerecha: medidaDelta(p.derecha),
+      if (primera) clavePrimera: medidaDelta(p.primera),
+    };
+    final bloque = {
+      // Con otras medidas la alineación va siempre: sin ella el editor no deja
+      // el espacio de después del párrafo.
+      if (p.alineacion != Alineacion.izquierda || (medidas.isNotEmpty && p.lista == null))
+        'align': p.alineacion.valor,
+      'list': ?p.lista,
+      ...medidas,
     };
     ops.add({'insert': '\n', if (bloque.isNotEmpty) 'attributes': bloque});
   }
   if (ops.isEmpty) ops.add({'insert': '\n'});
   return ops;
 }
+
+final _saltos = RegExp(r'^\n+$');
+
+double? _medida(Object? v) => v is num ? v.toDouble() : null;
 
 /// De Delta a párrafos. Los atributos de bloque van en el salto de línea.
 List<Parrafo> desdeDelta(List<dynamic> ops) {
@@ -207,14 +288,29 @@ List<Parrafo> desdeDelta(List<dynamic> ops) {
         actual.add(Tramo(partes[i], estilo: Estilo.deDelta(attrs), pendiente: pendiente));
       }
       if (i < partes.length - 1) {
-        // Solo un insert de "\n" suelto lleva atributos de bloque.
-        final bloque = insert == '\n' ? attrs : const <String, dynamic>{};
+        // Los atributos de bloque van en saltos sueltos; varios seguidos con
+        // los mismos llegan juntos.
+        final bloque = _saltos.hasMatch(insert) ? attrs : const <String, dynamic>{};
+        final lista = bloque['list'] as String?;
+        // Un tabulador al principio es la sangría de primera línea.
+        var primera = 0.0;
+        if (lista == null && actual.isNotEmpty && actual.first.texto.startsWith('\t')) {
+          final t = actual.first;
+          primera = _medida(bloque[clavePrimera]) ?? pasoSangria;
+          actual = [
+            if (t.texto.length > 1) Tramo(t.texto.substring(1), estilo: t.estilo, pendiente: t.pendiente),
+            ...actual.skip(1),
+          ];
+        }
         parrafos.add(Parrafo(
           actual,
           alineacion: Alineacion.desde(bloque['align']),
-          lista: bloque['list'] as String?,
+          lista: lista,
           sangria: (bloque['indent'] as num?)?.toInt() ?? 0,
           interlineado: (bloque['line-height'] as num?)?.toDouble(),
+          izquierda: _medida(bloque[claveIzquierda]) ?? 0,
+          derecha: _medida(bloque[claveDerecha]) ?? 0,
+          primera: primera,
         ));
         actual = [];
       }

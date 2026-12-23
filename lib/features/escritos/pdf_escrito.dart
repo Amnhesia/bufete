@@ -50,7 +50,8 @@ PdfColor _color(String? hex, [PdfColor defecto = PdfColors.black]) {
 }
 
 pw.TextStyle _estilo(Estilo e, FormatoDocx f, {double? interlineado}) {
-  final tam = e.tamano ?? f.tamano;
+  final cuerpo = e.tamano ?? f.tamano;
+  final tam = e.posicion == null ? cuerpo : cuerpo * _escalaVolada;
   final fam = _familia(e.fuente ?? f.fuente);
   final factor = interlineado ?? f.interlineado;
   return pw.TextStyle(
@@ -66,6 +67,33 @@ pw.TextStyle _estilo(Estilo e, FormatoDocx f, {double? interlineado}) {
   );
 }
 
+/// Tamaño de los subíndices y superíndices respecto al texto.
+const _escalaVolada = .65;
+
+/// Hueco de [ancho] puntos dentro de una línea. Un espacio no cuenta como
+/// palabra al justificar, así que el hueco no se estira; con dos trozos vacíos
+/// y sin ancho propio, el avance es tres veces la separación entre letras.
+pw.InlineSpan _hueco(double ancho) =>
+    pw.TextSpan(text: ' ', style: pw.TextStyle(wordSpacing: 0, letterSpacing: ancho / 3));
+
+List<pw.InlineSpan> _piezas(Parrafo p, FormatoDocx f) => [
+      if (p.lista == null && p.primera > 0) _hueco(p.primera),
+      for (final t in p.tramos)
+        for (final (i, trozo) in t.texto.split('\t').indexed) ...[
+          if (i > 0) _hueco(pasoSangria),
+          if (trozo.isNotEmpty)
+            pw.TextSpan(
+              text: trozo,
+              style: _estilo(t.estilo, f, interlineado: p.interlineado),
+              baseline: switch (t.estilo.posicion) {
+                'super' => (t.estilo.tamano ?? f.tamano) * .33,
+                'sub' => (t.estilo.tamano ?? f.tamano) * -.14,
+                _ => 0,
+              },
+            ),
+        ],
+    ];
+
 pw.TextAlign _alinear(Alineacion a) => switch (a) {
       Alineacion.izquierda => pw.TextAlign.left,
       Alineacion.centro => pw.TextAlign.center,
@@ -76,10 +104,9 @@ pw.TextAlign _alinear(Alineacion a) => switch (a) {
 /// Punto de una lista. Si no cabe en la página sigue en la siguiente, con la
 /// viñeta solo en el primer trozo.
 class _Punto extends pw.Padding {
-  _Punto({required this.vineta, required double sangria, required pw.RichText child})
-      : super(padding: pw.EdgeInsets.only(left: sangria + _ancho), child: child);
+  _Punto({required this.vineta, required double sangria, required double derecha, required pw.RichText child})
+      : super(padding: pw.EdgeInsets.only(left: sangria + anchoVineta, right: derecha), child: child);
 
-  static const _ancho = 18.0;
   final pw.Text vineta;
 
   @override
@@ -90,7 +117,7 @@ class _Punto extends pw.Padding {
     vineta.layout(context, const pw.BoxConstraints());
     final alto = vineta.box!.height;
     vineta.box = PdfRect(
-      box!.left + (padding as pw.EdgeInsets).left - _ancho,
+      box!.left + (padding as pw.EdgeInsets).left - anchoVineta,
       box!.top - alto,
       vineta.box!.width,
       alto,
@@ -117,33 +144,34 @@ List<pw.Widget> _cuerpo(List<Parrafo> parrafos, FormatoDocx f) {
       overflow: pw.TextOverflow.span,
       text: pw.TextSpan(
         style: base,
-        children: [
-          for (final t in p.tramos)
-            pw.TextSpan(text: t.texto, style: _estilo(t.estilo, f, interlineado: p.interlineado)),
-        ],
+        children: _piezas(p, f),
       ),
     );
-    final sangria = p.sangria * 36.0;
+    final sangria = p.inicio;
     if (p.lista != null) {
       String vineta;
       if (p.lista == 'ordered') {
         contadores.removeWhere((nivel, _) => nivel > p.sangria);
-        vineta = '${contadores[p.sangria] = (contadores[p.sangria] ?? 0) + 1}.';
+        final n = contadores[p.sangria] = (contadores[p.sangria] ?? 0) + 1;
+        vineta = '${numeroLista(n, p.sangria)}.';
       } else {
         vineta = '•';
       }
       bloques
-        ..add(_Punto(vineta: pw.Text(vineta, style: base), sangria: sangria, child: texto))
-        ..add(pw.SizedBox(height: f.espacioDespues));
-    } else if (sangria > 0) {
-      bloques
-        ..add(pw.Padding(padding: pw.EdgeInsets.only(left: sangria), child: texto))
+        ..add(_Punto(vineta: pw.Text(vineta, style: base), sangria: sangria, derecha: p.derecha, child: texto))
         ..add(pw.SizedBox(height: f.espacioDespues));
     } else if (p.alineacion == Alineacion.derecha || p.alineacion == Alineacion.centro) {
       // El texto solo se alinea dentro de su propio ancho: se le da el de la
       // línea completa. Son párrafos cortos (sumilla, firma), no hace falta partirlos.
       bloques
-        ..add(pw.SizedBox(width: double.infinity, child: texto))
+        ..add(pw.Padding(
+          padding: pw.EdgeInsets.only(left: sangria, right: p.derecha),
+          child: pw.SizedBox(width: double.infinity, child: texto),
+        ))
+        ..add(pw.SizedBox(height: f.espacioDespues));
+    } else if (sangria > 0 || p.derecha > 0) {
+      bloques
+        ..add(pw.Padding(padding: pw.EdgeInsets.only(left: sangria, right: p.derecha), child: texto))
         ..add(pw.SizedBox(height: f.espacioDespues));
     } else {
       // Directo en la página para que los párrafos largos puedan partirse.

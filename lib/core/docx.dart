@@ -45,7 +45,12 @@ String _run(Tramo t, FormatoDocx f) {
     ..write(e.color != null ? '<w:color w:val="${_hex(e.color)}"/>' : '')
     ..write('<w:sz w:val="$mediosPuntos"/><w:szCs w:val="$mediosPuntos"/>')
     ..write(e.subrayado ? '<w:u w:val="single"/>' : '')
-    ..write(e.fondo != null ? '<w:shd w:val="clear" w:color="auto" w:fill="${_hex(e.fondo)}"/>' : '');
+    ..write(e.fondo != null ? '<w:shd w:val="clear" w:color="auto" w:fill="${_hex(e.fondo)}"/>' : '')
+    ..write(switch (e.posicion) {
+      'sub' => '<w:vertAlign w:val="subscript"/>',
+      'super' => '<w:vertAlign w:val="superscript"/>',
+      _ => '',
+    });
   final contenido = StringBuffer();
   final lineas = t.texto.split('\n');
   for (var i = 0; i < lineas.length; i++) {
@@ -75,24 +80,27 @@ String cuerpoDocx(List<Parrafo> parrafos, FormatoDocx f) {
     };
     final linea = ((p.interlineado ?? f.interlineado) * 240).round();
     final despues = (f.espacioDespues * 20).round();
-    var izquierda = p.sangria * 720;
+    var izquierda = (p.inicio * 20).round();
+    final derecha = (p.derecha * 20).round();
+    final primera = p.lista == null ? (p.primera * 20).round() : 0;
     var prefijo = '';
     var colgante = 0;
     if (p.lista != null) {
-      izquierda += 360;
-      colgante = 360;
+      izquierda += (anchoVineta * 20).round();
+      colgante = (anchoVineta * 20).round();
       if (p.lista == 'ordered') {
         contadores.removeWhere((nivel, _) => nivel > p.sangria);
         final n = contadores[p.sangria] = (contadores[p.sangria] ?? 0) + 1;
-        prefijo = '$n.\t';
+        prefijo = '${numeroLista(n, p.sangria)}.\t';
       } else {
         prefijo = '•\t';
       }
     }
     b.write('<w:p><w:pPr>');
     b.write('<w:spacing w:before="0" w:after="$despues" w:line="$linea" w:lineRule="auto"/>');
-    if (izquierda > 0) {
-      b.write('<w:ind w:left="$izquierda"${colgante > 0 ? ' w:hanging="$colgante"' : ''}/>');
+    if (izquierda > 0 || derecha > 0 || primera > 0) {
+      b.write('<w:ind w:left="$izquierda"${derecha > 0 ? ' w:right="$derecha"' : ''}'
+          '${colgante > 0 ? ' w:hanging="$colgante"' : ''}${primera > 0 ? ' w:firstLine="$primera"' : ''}/>');
     }
     b.write('<w:jc w:val="$jc"/></w:pPr>');
     final tramos = [

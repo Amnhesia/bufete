@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart' as material_antiguo;
 import 'package:flutter_quill/flutter_quill.dart' as q;
@@ -20,8 +22,11 @@ import '../../data/providers.dart';
 import '../../widgets/campo_documento.dart';
 import '../../widgets/campo_fecha.dart';
 import '../../widgets/comunes.dart';
+import '../shell/buscador.dart';
 import 'contexto.dart';
+import 'editor/atajos.dart';
 import 'editor/cinta.dart';
+import 'editor/controlador.dart';
 import 'editor/estilos.dart';
 import 'editor/hoja.dart';
 import 'editor/margenes.dart';
@@ -116,7 +121,15 @@ class _RedactorState extends ConsumerState<_Redactor> {
   final _focos = <String, FocusNode>{};
   final _llaves = <String, GlobalKey>{};
   final _focoEditor = FocusNode();
-  late final q.QuillController _doc = q.QuillController.basic();
+  late final _doc = ControladorEscrito()..alCargar = _escuchar;
+  late var _atajos = IdiomaAtajos.desde(ref.read(prefsProvider).getString(IdiomaAtajos.clave));
+
+  /// Rodea la página: dice si el teclado es suyo o de un diálogo.
+  final _focoPagina = FocusNode(debugLabel: 'Escrito', canRequestFocus: false, skipTraversal: true);
+
+  /// Sangrías de lo seleccionado, para la regla. Hasta que se entra en la hoja
+  /// no hay párrafo elegido.
+  final _sangrias = ValueNotifier<MedidasParrafo?>(null);
   StreamSubscription<q.DocChange>? _cambios;
   final _desplazamiento = ScrollController();
 
@@ -128,6 +141,10 @@ class _RedactorState extends ConsumerState<_Redactor> {
   /// Una vez retocado el documento, los datos ya no lo regeneran.
   late bool _aMano = widget.escrito != null;
   bool _aplicando = false;
+
+  /// Datos con los que se generó el documento: si no han cambiado y se deshace
+  /// todo lo hecho a mano, vuelve a seguir a los datos.
+  Map<String, String>? _datosDelDocumento;
   late String? _escritoId = widget.escrito?.id;
   bool _ocupado = false;
   double _zoom = 1;
@@ -139,6 +156,11 @@ class _RedactorState extends ConsumerState<_Redactor> {
   @override
   void initState() {
     super.initState();
+    _doc
+      ..addListener(_medirSeleccion)
+      ..addListener(_seguirAlCursor);
+    _focoEditor.addListener(_medirSeleccion);
+    FocusManager.instance.addLateKeyEventHandler(_teclaFueraDeLaHoja);
     widget.escrito?.datos.forEach((k, v) => _control(k).text = v);
     _aplicarAutomaticos(soloVacios: widget.escrito != null);
     final e = widget.escrito;
@@ -151,6 +173,7 @@ class _RedactorState extends ConsumerState<_Redactor> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeLateKeyEventHandler(_teclaFueraDeLaHoja);
     unawaited(_cambios?.cancel());
     for (final c in _valores.values) {
       c.dispose();
@@ -166,6 +189,8 @@ class _RedactorState extends ConsumerState<_Redactor> {
     _guia.dispose();
     _doc.dispose();
     _focoEditor.dispose();
+    _focoPagina.dispose();
+    _sangrias.dispose();
     super.dispose();
   }
 
@@ -174,29 +199,66 @@ class _RedactorState extends ConsumerState<_Redactor> {
 
   FocusNode _foco(String clave) => _focos.putIfAbsent(clave, FocusNode.new);
 
-  /// Cambia el documento desde el código. En la web el editor pide el foco
-  /// con cada cambio; aquí no debe quitárselo al campo que se está rellenando.
-  void _sinRobarFoco(void Function() cambio) {
-    _doc.ignoreFocusOnTextChange = true;
-    try {
-      cambio();
-    } finally {
-      _doc.ignoreFocusOnTextChange = false;
-    }
-  }
-
-  void _cargar(List<dynamic> ops) {
+  void _cargar(List<dynamic> ops, {({VoidCallback deshecho, VoidCallback rehecho})? deshacer}) {
     _aplicando = true;
-    _sinRobarFoco(() => _doc.document = q.Document.fromJson(ops.isEmpty ? [{'insert': '\n'}] : ops));
-    unawaited(_cambios?.cancel());
-    _cambios = _doc.document.changes.listen((_) {
-      _recalculo?.cancel();
-      _recalculo = Timer(const Duration(milliseconds: 150), _recalcular);
-      if (_aplicando || _aMano) return;
-      setState(() => _aMano = true);
-    });
+    _doc.sinRobarFoco(() => _doc.cargar(ops.isEmpty ? [{'insert': '\n'}] : ops, deshacer: deshacer));
     _aplicando = false;
     _recalcular();
+  }
+
+  /// Cada documento avisa de sus cambios; al deshacer puede volver otro.
+  void _escuchar() {
+    unawaited(_cambios?.cancel());
+    _cambios = _doc.document.changes.listen((_) {
+      _recalcularLuego();
+      if (_aplicando) return;
+      final intacto = _doc.historial.textoIntacto && mapEquals(_datosDelDocumento, _datos);
+      if (_aMano == intacto && widget.escrito == null) setState(() => _aMano = !intacto);
+    });
+    _recalcularLuego();
+  }
+
+  void _recalcularLuego() {
+    _recalculo?.cancel();
+    _recalculo = Timer(const Duration(milliseconds: 150), _recalcular);
+  }
+
+  // El editor va dentro del desplazamiento de la página y por sí solo no lo
+  // mueve: al ir con el teclado, deshacer o buscar hay que traer el cursor.
+
+  final _llaveEditor = GlobalKey<q.EditorState>();
+  TextSelection _seleccionVista = const TextSelection.collapsed(offset: 0);
+  int _largoVisto = 1;
+  bool _ratonEnLaHoja = false;
+
+  void _seguirAlCursor() {
+    final s = _doc.selection;
+    final largo = _doc.document.length;
+    if (s == _seleccionVista && largo == _largoVisto) return;
+    _seleccionVista = s;
+    _largoVisto = largo;
+    final todo = s.start == 0 && s.end >= largo - 1 && largo > 1;
+    if (!_ratonEnLaHoja && _focoEditor.hasFocus && !todo) _traerCursor();
+  }
+
+  /// El clic se atiende un poco después de soltar.
+  void _soltarRaton() => Timer(const Duration(milliseconds: 100), () => _ratonEnLaHoja = false);
+
+  void _traerCursor() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final editor = _llaveEditor.currentState;
+        if (!mounted || editor == null) return;
+        final hoja = editor.renderEditor;
+        final ultimo = _doc.document.length - 1;
+        final cursor = hoja.getLocalRectForCaret(TextPosition(offset: math.min(_doc.selection.extentOffset, ultimo)));
+        // En la primera línea se enseña también el membrete.
+        final arriba = cursor.top < 4 ? 180.0 : 24.0;
+        hoja.showOnScreen(
+            rect: Rect.fromLTRB(cursor.left - 8, cursor.top - arriba, cursor.right + 8, cursor.bottom + 40));
+      });
+
+  void _medirSeleccion() {
+    if (_sangrias.value == null && !_focoEditor.hasFocus) return;
+    _sangrias.value = _doc.medidas;
   }
 
   void _recalcular() {
@@ -223,52 +285,77 @@ class _RedactorState extends ConsumerState<_Redactor> {
 
   Map<String, String> get _datos => {for (final c in _campos) c.clave: _control(c.clave).text};
 
-  void _regenerar() {
-    if (_plantilla == null) {
-      _cargar([{'insert': '\n'}]);
-      return;
-    }
-    _cargar(aDelta(desdeMarcado(rellenar(_plantilla!.cuerpo, _datos))));
+  /// Con [deshacer] se podrá volver al documento que había.
+  void _regenerar({({VoidCallback deshecho, VoidCallback rehecho})? deshacer}) {
+    _datosDelDocumento = _datos;
+    final cuerpo = _plantilla?.cuerpo;
+    _cargar(cuerpo == null ? const [] : aDelta(desdeMarcado(rellenar(cuerpo, _datos))), deshacer: deshacer);
   }
 
   /// Rellena en el documento retocado los `[clave]` que aún queden.
   void _aplicarPendientes() {
-    _aplicando = true;
-    var hechos = 0;
+    final cambios = <(TextRange, String)>[];
     for (final c in _campos) {
       final valor = _control(c.clave).text.trim();
       if (valor.isEmpty) continue;
       final texto = formatearValor(valor, c.tipo);
-      final marca = '[${c.clave}]';
-      var i = _doc.document.toPlainText().lastIndexOf(marca);
-      while (i >= 0) {
-        final desde = i;
-        _sinRobarFoco(() => _doc
-          ..replaceText(desde, marca.length, texto, null)
-          ..formatText(desde, texto.length, q.Attribute.clone(q.Attribute.background, null)));
-        hechos++;
-        i = i == 0 ? -1 : _doc.document.toPlainText().lastIndexOf(marca, i - 1);
-      }
+      cambios.addAll([for (final r in _doc.buscarTodo('[${c.clave}]', mayusculas: true)) (r, texto)]);
     }
-    _aplicando = false;
-    setState(() {});
-    aviso(context, hechos == 0 ? 'No quedaban datos por aplicar' : 'Datos aplicados ($hechos)');
+    cambios.sort((a, b) => a.$1.start.compareTo(b.$1.start));
+    _doc.sinRobarFoco(() => _doc.sustituir(cambios, sinFondo: true));
+    aviso(context, cambios.isEmpty ? 'No quedaban datos por aplicar' : 'Datos aplicados (${cambios.length})');
   }
 
   /// Cada membrete trae los márgenes para los que está hecho.
-  void _cambiarMembrete(String? id) => setState(() {
-        if (id != _membreteId) _margenes = null;
+  void _cambiarMembrete(String? id) {
+    if (id == _membreteId) return;
+    final antes = (_membreteId, _margenes);
+    void poner(String? id, Margenes? m) {
+      if (!mounted) return;
+      setState(() {
         _membreteId = id;
+        _margenes = m;
       });
+    }
+
+    poner(id, null);
+    _doc.recordar(() => poner(antes.$1, antes.$2), () => poner(id, null));
+  }
+
+  /// Los márgenes se deshacen con Ctrl+Z como lo demás.
+  void _ponerMargenes(Margenes? m) {
+    final antes = _margenes;
+    if (m == antes) return;
+    void poner(Margenes? v) {
+      if (mounted) setState(() => _margenes = v);
+    }
+
+    poner(m);
+    _doc.recordar(() => poner(antes), () => poner(m));
+    _volverALaHoja();
+  }
+
+  /// Tras usar la regla o un diálogo se sigue escribiendo donde se estaba. En
+  /// el móvil no: abriría el teclado.
+  void _volverALaHoja() {
+    final tactil = defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+    if (!tactil && _sangrias.value != null) _focoEditor.requestFocus();
+  }
 
   Future<void> _volverAPlantilla() async {
     if (!await confirmar(context, 'Volver a la plantilla',
-        'Se descartarán los cambios hechos a mano en el documento y se rellenará de nuevo con los datos.',
+        'Se descartarán los cambios hechos a mano en el documento y se rellenará de nuevo con los datos. '
+            'Si te arrepientes, puedes deshacerlo.',
         accion: 'Regenerar')) {
       return;
     }
-    setState(() => _aMano = false);
-    _regenerar();
+    if (!mounted) return;
+    void aMano(bool v) {
+      if (mounted) setState(() => _aMano = v);
+    }
+
+    aMano(false);
+    _regenerar(deshacer: (deshecho: () => aMano(true), rehecho: () => aMano(false)));
   }
 
   /// Copia los datos del expediente en los campos automáticos.
@@ -394,7 +481,7 @@ class _RedactorState extends ConsumerState<_Redactor> {
 
   /// Opciones del menú «Márgenes» de la cinta.
   Map<String, VoidCallback> _menuMargenes(HojaDocx base, HojaDocx hoja) {
-    void poner(Margenes? m) => setState(() => _margenes = m);
+    void poner(Margenes? m) => _ponerMargenes(m);
     String marca(bool activa) => activa ? '✓ ' : '   ';
     final actuales = hoja.margenes;
     bool igual(Margenes m) => Borde.values.every((b) => (m.de(b) - actuales.de(b)).abs() < .5);
@@ -412,7 +499,16 @@ class _RedactorState extends ConsumerState<_Redactor> {
 
   Future<void> _margenesExactos(HojaDocx base, HojaDocx hoja) async {
     final m = await pedirMargenes(context, base, hoja.margenes);
-    if (m != null && mounted) setState(() => _margenes = m);
+    if (!mounted) return;
+    m == null ? _volverALaHoja() : _ponerMargenes(m);
+  }
+
+  Future<void> _sangriasExactas(HojaDocx hoja) async {
+    final m = hoja.margenes;
+    final r = await pedirSangrias(context, _doc.medidas, hoja.ancho - m.izquierdo - m.derecho);
+    if (!mounted) return;
+    if (r != null) _doc.ponerSangrias(izquierda: r.izquierda, derecha: r.derecha, primera: r.primera);
+    _volverALaHoja();
   }
 
   Future<Uint8List?> _bytesMembrete() async =>
@@ -451,24 +547,16 @@ class _RedactorState extends ConsumerState<_Redactor> {
     if (mounted) aviso(context, 'Texto copiado');
   }
 
-  void _insertar(List<Parrafo> parrafos) {
-    final sel = _doc.selection;
-    final ops = aDelta(parrafos);
-    _doc.replaceText(sel.start, sel.end - sel.start, q.Document.fromJson(ops).toDelta(), null);
-  }
-
   void _insertarFecha() {
     final ciudad = widget.ajustes.ciudad;
     final hoy = formatearValor(DateTime.now().toIso8601String().substring(0, 10), TipoCampo.fecha);
-    final texto = ciudad.isEmpty ? hoy : '$ciudad, $hoy';
-    final sel = _doc.selection;
-    _doc.replaceText(sel.start, sel.end - sel.start, texto, TextSelection.collapsed(offset: sel.start + texto.length));
+    _doc.insertarTexto(ciudad.isEmpty ? hoy : '$ciudad, $hoy');
   }
 
   void _insertarFirma() {
     final e = ref.read(expedientesPorIdProvider)[_expedienteId];
     final abogado = ref.read(usuariosPorIdProvider)[e?.responsableId] ?? ref.read(usuarioProvider);
-    _insertar(desdeMarcado([
+    _doc.insertarParrafos(desdeMarcado([
       '',
       '',
       '',
@@ -479,9 +567,170 @@ class _RedactorState extends ConsumerState<_Redactor> {
     ].join('\n')));
   }
 
-  Future<void> _buscar() async {
-    await showDialog<void>(context: context, builder: (_) => _BuscarReemplazar(_doc));
+  Future<void> _buscar({bool reemplazar = false}) async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black12,
+      builder: (_) => _BuscarReemplazar(_doc, reemplazar: reemplazar, onHallado: () {
+        setState(() {});
+        _traerCursor();
+      }),
+    );
     _focoEditor.requestFocus();
+  }
+
+  Future<void> _verAtajos() async {
+    await verAtajos(context, idioma: _atajos, onIdioma: (i) {
+      setState(() => _atajos = i);
+      unawaited(ref.read(prefsProvider).setString(IdiomaAtajos.clave, i.name));
+    });
+    if (mounted) _volverALaHoja();
+  }
+
+  // ---- Teclado -----------------------------------------------------------
+
+  /// Teclas con el cursor en la hoja.
+  KeyEventResult? _teclaEnLaHoja(KeyEvent e, q.Node? _) {
+    if (e is KeyUpEvent) return null;
+    final pulsada = combinacionPulsada(e);
+    switch (pulsada) {
+      case 'Ctrl+C' || 'Ctrl+X':
+        _doc.apuntarCopia();
+        return null;
+      case 'Ctrl+V':
+        _doc.apuntarPegado();
+        return null;
+      // El navegador pega el texto solo.
+      case 'Ctrl+Mayús+V' when !_doc.pegaFormato:
+        return KeyEventResult.skipRemainingHandlers;
+    }
+    final orden = ordenDe(_atajos, pulsada);
+    if (orden == null) return esDeLaBiblioteca(pulsada) ? KeyEventResult.skipRemainingHandlers : null;
+    if (e is! KeyRepeatEvent || orden.repite) {
+      _ejecutar(orden);
+      if (pulsada == 'Ctrl+S' && orden == Orden.subrayado) _avisarDeGuardar();
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// Teclas que nadie ha atendido con el cursor fuera de la hoja: tras pulsar
+  /// un botón, Ctrl+Z tiene que seguir deshaciendo en el documento. En una
+  /// casilla solo valen las de guardar y descargar; el resto son suyas.
+  KeyEventResult _teclaFueraDeLaHoja(KeyEvent e) {
+    if (e is KeyUpEvent || !mounted || _focoEditor.hasFocus) return KeyEventResult.ignored;
+    final foco = FocusManager.instance.primaryFocus;
+    final mia = foco == null || _focoPagina.hasFocus || _focoPagina.ancestors.contains(foco);
+    if (!mia) return KeyEventResult.ignored;
+    final pulsada = combinacionPulsada(e);
+    if (pulsada == null) return KeyEventResult.ignored;
+    final orden = pulsada == 'Ctrl+S' ? Orden.guardar : ordenDe(_atajos, pulsada);
+    if (orden == null) return KeyEventResult.ignored;
+    if (!orden.delDocumento) {
+      final enCasilla = foco?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
+      // Tabulador, flechas y espacio mueven el foco por la página.
+      if (enCasilla || !pulsada.startsWith('Ctrl+') || orden == Orden.limpiarLetra) return KeyEventResult.ignored;
+      _focoEditor.requestFocus();
+    }
+    if (e is! KeyRepeatEvent || orden.repite) _ejecutar(orden);
+    return KeyEventResult.handled;
+  }
+
+  bool _avisado = false;
+
+  /// En Word en español Ctrl+S subraya, pero en la web muchos guardan con él.
+  void _avisarDeGuardar() {
+    if (_avisado) return;
+    _avisado = true;
+    aviso(context, 'Ctrl+S subraya, como en Word en español. Para guardar: Ctrl+G');
+  }
+
+  void _ejecutar(Orden orden) {
+    switch (orden) {
+      case Orden.negrita:
+        _doc.alternar(q.Attribute.bold);
+      case Orden.cursiva:
+        _doc.alternar(q.Attribute.italic);
+      case Orden.subrayado:
+        _doc.alternar(q.Attribute.underline);
+      case Orden.superindice:
+        _doc.alternar(q.Attribute.superscript);
+      case Orden.subindice:
+        _doc.alternar(q.Attribute.subscript);
+      case Orden.aumentarLetra:
+        _doc.escalarLetra(1, _tamano);
+      case Orden.disminuirLetra:
+        _doc.escalarLetra(-1, _tamano);
+      case Orden.rotarMayusculas:
+        _doc.rotarMayusculas();
+      case Orden.todoMayusculas:
+        _doc.cambiarTexto((s) => s.toUpperCase());
+      case Orden.limpiarLetra:
+        _doc.limpiarLetra();
+      case Orden.copiarFormato:
+        _doc.copiarFormato();
+      case Orden.pegarFormato || Orden.pegarTexto:
+        _doc.pegarFormato();
+      case Orden.izquierda:
+        _doc.alinear('left');
+      case Orden.centrar:
+        _doc.alinear('center');
+      case Orden.derecha:
+        _doc.alinear('right');
+      case Orden.justificar:
+        _doc.alinear('justify');
+      case Orden.tabulador:
+        _doc.tabulador();
+      case Orden.tabuladorAtras:
+        _doc.tabulador(atras: true);
+      case Orden.sangrar:
+        _doc.sangrar(1);
+      case Orden.quitarSangria:
+        _doc.sangrar(-1);
+      case Orden.vinetas:
+        _doc.alternarLista('bullet');
+      case Orden.sencillo:
+        _doc.interlinear(1);
+      case Orden.unoYMedio:
+        _doc.interlinear(1.5);
+      case Orden.doble:
+        _doc.interlinear(2);
+      case Orden.subirParrafo:
+        _doc.moverParrafo(-1);
+      case Orden.bajarParrafo:
+        _doc.moverParrafo(1);
+      case Orden.restablecerParrafo:
+        _doc.restablecerParrafo();
+      case Orden.deshacer:
+        _doc.undo();
+      case Orden.rehacer:
+        _doc.redo();
+      case Orden.repetir:
+        _doc.repetir();
+      case Orden.seleccionarTodo:
+        _doc.seleccionarTodo();
+      case Orden.buscar:
+        unawaited(_buscar());
+      case Orden.reemplazar:
+        unawaited(_buscar(reemplazar: true));
+      case Orden.parrafoAnterior:
+        _doc.irAParrafo(-1);
+      case Orden.parrafoSiguiente:
+        _doc.irAParrafo(1);
+      case Orden.extenderAnterior:
+        _doc.irAParrafo(-1, extender: true);
+      case Orden.extenderSiguiente:
+        _doc.irAParrafo(1, extender: true);
+      case Orden.guardar:
+        if (!_ocupado && _resumen.value.hay) unawaited(_guardar());
+      case Orden.imprimir:
+        if (!_ocupado && _resumen.value.hay) unawaited(_pdf());
+      case Orden.fecha:
+        _insertarFecha();
+      case Orden.buscador:
+        abrirBuscador(context);
+      case Orden.ayuda:
+        unawaited(_verAtajos());
+    }
   }
 
   @override
@@ -524,18 +773,9 @@ class _RedactorState extends ConsumerState<_Redactor> {
     final formulario = _formulario(t);
     final editor = _editor(t, escritorio: escritorio);
 
-    final atajos = <ShortcutActivator, VoidCallback>{
-      const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
-        if (!_ocupado && _resumen.value.hay) unawaited(_guardar());
-      },
-      const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
-        if (!_ocupado && _resumen.value.hay) unawaited(_guardar());
-      },
-    };
-
     if (!escritorio) {
-      return CallbackShortcuts(
-        bindings: atajos,
+      return Focus(
+        focusNode: _focoPagina,
         child: Pagina(ancho: 1000, children: [
           volver,
           Cabecera(widget.escrito?.titulo ?? 'Redactar escrito', acciones: acciones),
@@ -545,8 +785,8 @@ class _RedactorState extends ConsumerState<_Redactor> {
         ]),
       );
     }
-    return CallbackShortcuts(
-      bindings: atajos,
+    return Focus(
+      focusNode: _focoPagina,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(32, 20, 32, 16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -765,16 +1005,29 @@ class _RedactorState extends ConsumerState<_Redactor> {
         setState(() => _regla = !_regla);
         unawaited(ref.read(prefsProvider).setBool(_claveRegla, _regla));
       },
+      onSangrias: () => _sangriasExactas(hoja),
+      atajos: _atajos,
+      onAtajos: _verAtajos,
     );
 
-    Widget regla(double escala, {bool vertical = false}) => Regla(
+    Widget regla(double escala, {bool vertical = false, MedidasParrafo? parrafo}) => Regla(
           hoja: hoja,
           escala: escala,
           vertical: vertical,
           guia: _guia,
           limites: (b) => base.limites(b, actuales: hoja.margenes),
-          onCambio: (b, puntos) => setState(() => _margenes = hoja.margenes.con(b, puntos)),
+          onCambio: (b, puntos) => _ponerMargenes(hoja.margenes.con(b, puntos)),
           onExacto: () => _margenesExactos(base, hoja),
+          parrafo: parrafo,
+          onSangria: (cual, puntos) {
+            _doc.ponerSangrias(
+              izquierda: cual == Tirador.izquierda ? puntos : null,
+              derecha: cual == Tirador.derecha ? puntos : null,
+              primera: cual == Tirador.primera ? puntos : null,
+            );
+            _volverALaHoja();
+          },
+          onSangriasExactas: () => _sangriasExactas(hoja),
         );
 
     final papel = LayoutBuilder(builder: (context, c) {
@@ -785,6 +1038,7 @@ class _RedactorState extends ConsumerState<_Redactor> {
         focusNode: _focoEditor,
         scrollController: _desplazamiento,
         config: q.QuillEditorConfig(
+          editorKey: _llaveEditor,
           scrollable: false,
           expands: false,
           padding: EdgeInsets.zero,
@@ -794,6 +1048,12 @@ class _RedactorState extends ConsumerState<_Redactor> {
               : null,
           customStyles: estilosDocumento(fuente: _fuente, tamano: _tamano, interlineado: _interlineado, escala: escala),
           customStyleBuilder: (a) => estiloDeAtributo(a, escala),
+          // ignore: experimental_member_use
+          customLeadingBlockBuilder: (linea, c) => vinetaLista(linea, c, escala),
+          textSpanBuilder: (_, nodo, desde, texto, estilo, gesto) =>
+              textoConTabuladores(nodo, desde, texto, estilo, gesto, escala),
+          // ignore: experimental_member_use
+          onKeyPressed: _teclaEnLaHoja,
           onTapUp: (_, _) {
             WidgetsBinding.instance.addPostFrameCallback((_) => _seleccionCambiada());
             return false;
@@ -804,7 +1064,17 @@ class _RedactorState extends ConsumerState<_Redactor> {
         child: Stack(children: [
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 24),
-            child: Hoja(hoja: hoja, escala: escala, guia: _guia, child: quill),
+            child: Hoja(
+              hoja: hoja,
+              escala: escala,
+              guia: _guia,
+              child: Listener(
+                onPointerDown: (_) => _ratonEnLaHoja = true,
+                onPointerUp: (_) => _soltarRaton(),
+                onPointerCancel: (_) => _soltarRaton(),
+                child: quill,
+              ),
+            ),
           ),
           if (_regla)
             Positioned(left: 1, top: 24, bottom: 24, width: Regla.grosor, child: regla(escala, vertical: true)),
@@ -859,7 +1129,10 @@ class _RedactorState extends ConsumerState<_Redactor> {
                     child: child!,
                   ),
                 ]),
-                child: regla(escala),
+                child: ValueListenableBuilder(
+                  valueListenable: _sangrias,
+                  builder: (_, p, _) => regla(escala, parrafo: p),
+                ),
               ),
             ),
           ),
@@ -1041,20 +1314,32 @@ class _CampoDato extends StatelessWidget {
 }
 
 class _BuscarReemplazar extends StatefulWidget {
-  const _BuscarReemplazar(this.doc);
+  const _BuscarReemplazar(this.doc, {required this.onHallado, this.reemplazar = false});
 
-  final q.QuillController doc;
+  final ControladorEscrito doc;
+
+  /// Para enseñar en la hoja lo encontrado.
+  final VoidCallback onHallado;
+
+  /// Se abrió para reemplazar.
+  final bool reemplazar;
 
   @override
   State<_BuscarReemplazar> createState() => _BuscarReemplazarState();
 }
 
 class _BuscarReemplazarState extends State<_BuscarReemplazar> {
-  final _buscar = TextEditingController();
+  late final _buscar = TextEditingController(text: _elegido);
   final _poner = TextEditingController();
   bool _mayusculas = false;
-  int _desde = 0;
   String? _info;
+
+  /// Se busca lo que esté seleccionado, si es un trozo de una línea.
+  String get _elegido {
+    final s = widget.doc.selection;
+    final t = widget.doc.document.toPlainText().substring(s.start, s.end);
+    return t.length > 80 || t.contains('\n') ? '' : t;
+  }
 
   @override
   void dispose() {
@@ -1063,59 +1348,75 @@ class _BuscarReemplazarState extends State<_BuscarReemplazar> {
     super.dispose();
   }
 
-  int _siguiente(String texto, int desde) {
-    final b = _buscar.text;
-    if (b.isEmpty) return -1;
-    return _mayusculas ? texto.indexOf(b, desde) : texto.toLowerCase().indexOf(b.toLowerCase(), desde);
-  }
+  List<TextRange> get _hallados => widget.doc.buscarTodo(_buscar.text, mayusculas: _mayusculas);
 
-  void _buscarSiguiente() {
-    final texto = widget.doc.document.toPlainText();
-    var i = _siguiente(texto, _desde);
-    if (i < 0 && _desde > 0) i = _siguiente(texto, 0);
-    if (i < 0) {
-      setState(() => _info = 'No se encontró «${_buscar.text}»');
+  /// Elige la siguiente a partir del final de la selección; al terminar,
+  /// vuelve al principio.
+  void _siguiente() {
+    final todos = _hallados;
+    if (todos.isEmpty) {
+      setState(() => _info = _buscar.text.isEmpty ? null : 'No se encontró «${_buscar.text}»');
       return;
     }
-    widget.doc.updateSelection(
-        TextSelection(baseOffset: i, extentOffset: i + _buscar.text.length), q.ChangeSource.local);
-    setState(() {
-      _desde = i + _buscar.text.length;
-      _info = null;
-    });
+    final desde = widget.doc.selection.end;
+    final n = todos.indexWhere((r) => r.start >= desde);
+    final i = n < 0 ? 0 : n;
+    widget.doc.sinRobarFoco(() => widget.doc.updateSelection(
+        TextSelection(baseOffset: todos[i].start, extentOffset: todos[i].end), q.ChangeSource.local));
+    widget.onHallado();
+    setState(() => _info = '${i + 1} de ${todos.length}');
+  }
+
+  /// Cambia la que está seleccionada y pasa a la siguiente.
+  void _reemplazar() {
+    final s = widget.doc.selection;
+    for (final r in _hallados) {
+      if (r.start == s.start && r.end == s.end) {
+        widget.doc.sinRobarFoco(() => widget.doc
+          ..sustituir([(r, _poner.text)])
+          ..updateSelection(TextSelection.collapsed(offset: r.start + _poner.text.length), q.ChangeSource.local));
+        break;
+      }
+    }
+    _siguiente();
   }
 
   void _reemplazarTodo() {
-    final b = _buscar.text;
-    if (b.isEmpty) return;
-    var n = 0;
-    var texto = widget.doc.document.toPlainText();
-    var i = _siguiente(texto, 0);
-    while (i >= 0) {
-      widget.doc.replaceText(i, b.length, _poner.text, null);
-      n++;
-      texto = widget.doc.document.toPlainText();
-      i = _siguiente(texto, i + _poner.text.length);
-    }
-    setState(() => _info = n == 0 ? 'No se encontró «$b»' : 'Se reemplazaron $n coincidencias');
+    if (_buscar.text.isEmpty) return;
+    final todos = _hallados;
+    widget.doc.sinRobarFoco(() => widget.doc.sustituir([for (final r in todos) (r, _poner.text)]));
+    setState(() => _info = switch (todos.length) {
+          0 => 'No se encontró «${_buscar.text}»',
+          1 => 'Se reemplazó 1 coincidencia',
+          final n => 'Se reemplazaron $n coincidencias',
+        });
   }
 
   @override
   Widget build(BuildContext context) {
+    final conTexto = widget.reemplazar && _buscar.text.isNotEmpty;
     return AlertDialog(
+      // A un lado, para ver en la hoja lo que se va encontrando.
+      alignment: MediaQuery.sizeOf(context).width >= 1000 ? Alignment.centerLeft : Alignment.bottomCenter,
+      insetPadding: const EdgeInsets.all(24),
       title: const Text('Buscar y reemplazar'),
       content: SizedBox(
-        width: 420,
+        width: 460,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           TextField(
             controller: _buscar,
-            autofocus: true,
+            autofocus: !conTexto,
             decoration: const InputDecoration(labelText: 'Buscar'),
-            onChanged: (_) => _desde = 0,
-            onSubmitted: (_) => _buscarSiguiente(),
+            // Con Intro se sigue buscando sin salir de la casilla.
+            onEditingComplete: _siguiente,
           ),
           const SizedBox(height: 12),
-          TextField(controller: _poner, decoration: const InputDecoration(labelText: 'Reemplazar con')),
+          TextField(
+            controller: _poner,
+            autofocus: conTexto,
+            decoration: const InputDecoration(labelText: 'Reemplazar con'),
+            onEditingComplete: _reemplazar,
+          ),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             value: _mayusculas,
@@ -1129,7 +1430,8 @@ class _BuscarReemplazarState extends State<_BuscarReemplazar> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar')),
         OutlinedButton(onPressed: _reemplazarTodo, child: const Text('Reemplazar todo')),
-        FilledButton(onPressed: _buscarSiguiente, child: const Text('Buscar siguiente')),
+        OutlinedButton(onPressed: _reemplazar, child: const Text('Reemplazar')),
+        FilledButton(onPressed: _siguiente, child: const Text('Buscar siguiente')),
       ],
     );
   }

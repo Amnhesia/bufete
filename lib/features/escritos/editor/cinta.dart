@@ -1,13 +1,13 @@
 import 'package:flutter_quill/flutter_quill.dart'
-    show Attribute, BackgroundAttribute, ColorAttribute, FontAttribute, LineHeightAttribute, QuillController, SizeAttribute;
-import 'package:flutter_quill/quill_delta.dart';
+    show Attribute, BackgroundAttribute, ColorAttribute, FontAttribute, SizeAttribute;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/tema.dart';
 import '../../../data/modelos.dart';
+import 'atajos.dart';
+import 'controlador.dart';
 import 'estilos.dart';
 
-const tamanosFuente = <double>[8, 9, 10, 10.5, 11, 12, 13, 14, 16, 18, 20, 22, 24, 28, 36];
 const interlineados = <double>[1, 1.15, 1.5, 2];
 
 /// Colores de la paleta de Word, en el orden en que se muestran.
@@ -32,9 +32,12 @@ class Cinta extends StatelessWidget {
     this.margenes = const {},
     this.regla = false,
     this.onRegla,
+    this.onSangrias,
+    this.atajos = IdiomaAtajos.espanol,
+    this.onAtajos,
   });
 
-  final QuillController controller;
+  final ControladorEscrito controller;
   final FocusNode foco;
   final String fuente;
   final double tamano;
@@ -50,43 +53,28 @@ class Cinta extends StatelessWidget {
   final bool regla;
   final VoidCallback? onRegla;
 
+  /// Abre las medidas exactas de las sangrías.
+  final VoidCallback? onSangrias;
+
+  final IdiomaAtajos atajos;
+  final VoidCallback? onAtajos;
+
   void _hacer(VoidCallback accion) {
     accion();
     foco.requestFocus();
   }
 
-  void _alternar(Attribute<dynamic> a) => _hacer(() {
-        final activo = controller.getSelectionStyle().attributes[a.key]?.value == a.value;
-        controller.formatSelection(activo ? Attribute.clone(a, null) : a);
-      });
+  void _alternar(Attribute<dynamic> a) => _hacer(() => controller.alternar(a));
 
-  void _poner(Attribute<dynamic> a) => _hacer(() => controller.formatSelection(a));
+  void _poner(Attribute<dynamic> a) => _hacer(() => controller.poner(a));
 
-  void _cambiarTexto(String Function(String) f) => _hacer(() {
-        final sel = controller.selection;
-        if (sel.isCollapsed) return;
-        final trozo = controller.document.toDelta().slice(sel.start, sel.end);
-        final nuevo = Delta();
-        for (final op in trozo.toList()) {
-          final d = op.data;
-          if (d is String) {
-            nuevo.insert(f(d), op.attributes);
-          } else {
-            nuevo.push(op);
-          }
-        }
-        controller.replaceText(sel.start, sel.end - sel.start, nuevo,
-            TextSelection(baseOffset: sel.start, extentOffset: sel.end));
-      });
+  void _cambiarTexto(String Function(String) f) => _hacer(() => controller.cambiarTexto(f));
 
-  void _limpiar() => _hacer(() {
-        for (final a in <Attribute<dynamic>>[
-          Attribute.bold, Attribute.italic, Attribute.underline, Attribute.strikeThrough, Attribute.font,
-          Attribute.size, Attribute.color, Attribute.background, Attribute.script,
-        ]) {
-          controller.formatSelection(Attribute.clone(a, null));
-        }
-      });
+  /// Nombre del botón con su atajo, si tiene.
+  String _con(String nombre, Orden o) {
+    final a = atajoVisible(atajos, o);
+    return a == null ? nombre : '$nombre ($a)';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -120,21 +108,21 @@ class Cinta extends StatelessWidget {
               children: [
                 _Grupo('Deshacer', [
                   [
-                    _Boton(Icons.undo, 'Deshacer (Ctrl+Z)',
+                    _Boton(Icons.undo, _con('Deshacer', Orden.deshacer),
                         controller.hasUndo ? () => _hacer(controller.undo) : null),
-                    _Boton(Icons.redo, 'Rehacer (Ctrl+Y)',
+                    _Boton(Icons.redo, _con('Rehacer', Orden.rehacer),
                         controller.hasRedo ? () => _hacer(controller.redo) : null),
                   ],
                   [
-                    _Boton(Icons.search, 'Buscar y reemplazar', onBuscar),
+                    _Boton(Icons.search, _con('Buscar y reemplazar', Orden.buscar), onBuscar),
                     _Menu(
                       icono: Icons.text_fields,
-                      tooltip: 'Cambiar mayúsculas y minúsculas',
+                      tooltip: _con('Cambiar mayúsculas y minúsculas', Orden.rotarMayusculas),
                       opciones: {
                         'MAYÚSCULAS': () => _cambiarTexto((s) => s.toUpperCase()),
                         'minúsculas': () => _cambiarTexto((s) => s.toLowerCase()),
-                        'Tipo oración.': () => _cambiarTexto(_oracion),
-                        'Poner En Mayúsculas Cada Palabra': () => _cambiarTexto(_titulo),
+                        'Tipo oración.': () => _cambiarTexto(tipoOracion),
+                        'Poner En Mayúsculas Cada Palabra': () => _cambiarTexto(cadaPalabra),
                       },
                     ),
                   ],
@@ -158,25 +146,23 @@ class Cinta extends StatelessWidget {
                       tooltip: 'Tamaño de fuente',
                       opciones: [for (final s in tamanosFuente) (n(s), Text(n(s)), () => ponerTamano(s))],
                     ),
-                    _Boton(Icons.text_increase, 'Aumentar tamaño (Ctrl+])', () {
-                      ponerTamano(tamanosFuente.firstWhere((s) => s > tamActual, orElse: () => tamanosFuente.last));
-                    }),
-                    _Boton(Icons.text_decrease, 'Disminuir tamaño (Ctrl+[)', () {
-                      ponerTamano(tamanosFuente.lastWhere((s) => s < tamActual, orElse: () => tamanosFuente.first));
-                    }),
+                    _Boton(Icons.text_increase, _con('Aumentar tamaño', Orden.aumentarLetra),
+                        () => _hacer(() => controller.escalarLetra(1, tamano))),
+                    _Boton(Icons.text_decrease, _con('Disminuir tamaño', Orden.disminuirLetra),
+                        () => _hacer(() => controller.escalarLetra(-1, tamano))),
                   ],
                   [
-                    _Boton(Icons.format_bold, 'Negrita (Ctrl+B)', () => _alternar(Attribute.bold),
+                    _Boton(Icons.format_bold, _con('Negrita', Orden.negrita), () => _alternar(Attribute.bold),
                         activo: activo(Attribute.bold)),
-                    _Boton(Icons.format_italic, 'Cursiva (Ctrl+I)', () => _alternar(Attribute.italic),
+                    _Boton(Icons.format_italic, _con('Cursiva', Orden.cursiva), () => _alternar(Attribute.italic),
                         activo: activo(Attribute.italic)),
-                    _Boton(Icons.format_underlined, 'Subrayado (Ctrl+U)', () => _alternar(Attribute.underline),
+                    _Boton(Icons.format_underlined, _con('Subrayado', Orden.subrayado), () => _alternar(Attribute.underline),
                         activo: activo(Attribute.underline)),
                     _Boton(Icons.format_strikethrough, 'Tachado', () => _alternar(Attribute.strikeThrough),
                         activo: activo(Attribute.strikeThrough)),
-                    _Boton(Icons.subscript, 'Subíndice', () => _alternar(Attribute.subscript),
+                    _Boton(Icons.subscript, _con('Subíndice', Orden.subindice), () => _alternar(Attribute.subscript),
                         activo: activo(Attribute.subscript)),
-                    _Boton(Icons.superscript, 'Superíndice', () => _alternar(Attribute.superscript),
+                    _Boton(Icons.superscript, _con('Superíndice', Orden.superindice), () => _alternar(Attribute.superscript),
                         activo: activo(Attribute.superscript)),
                     _Color(
                       icono: Icons.format_color_text,
@@ -195,38 +181,42 @@ class Cinta extends StatelessWidget {
                       onColor: (c) =>
                           _poner(c == null ? Attribute.clone(Attribute.background, null) : BackgroundAttribute(c)),
                     ),
-                    _Boton(Icons.format_clear, 'Borrar formato', _limpiar),
+                    _Boton(Icons.format_clear, _con('Borrar formato', Orden.limpiarLetra),
+                        () => _hacer(controller.limpiarLetra)),
                   ],
                 ]),
                 _Grupo('Párrafo', [
                   [
-                    _Boton(Icons.format_list_bulleted, 'Viñetas', () => _alternar(Attribute.ul),
+                    _Boton(Icons.format_list_bulleted, _con('Viñetas', Orden.vinetas), () => _hacer(() => controller.alternarLista('bullet')),
                         activo: lista == 'bullet'),
-                    _Boton(Icons.format_list_numbered, 'Numeración', () => _alternar(Attribute.ol),
+                    _Boton(Icons.format_list_numbered, 'Numeración', () => _hacer(() => controller.alternarLista('ordered')),
                         activo: lista == 'ordered'),
-                    _Boton(Icons.format_indent_decrease, 'Disminuir sangría',
-                        () => _hacer(() => controller.indentSelection(false))),
-                    _Boton(Icons.format_indent_increase, 'Aumentar sangría',
-                        () => _hacer(() => controller.indentSelection(true))),
+                    _Boton(Icons.format_indent_decrease, _con('Disminuir sangría', Orden.quitarSangria),
+                        () => _hacer(() => controller.sangrar(-1))),
+                    _Boton(Icons.format_indent_increase, _con('Aumentar sangría', Orden.sangrar),
+                        () => _hacer(() => controller.sangrar(1))),
                     _Menu(
                       icono: Icons.format_line_spacing,
-                      tooltip: 'Interlineado',
+                      tooltip: 'Interlineado y sangrías',
                       opciones: {
                         for (final v in interlineados)
                           '${(v == lh) ? '✓ ' : '   '}${n(v).replaceAll('.', ',')}':
-                              () => _poner(LineHeightAttribute(lineHeight: v)),
+                              () => _hacer(() => controller.interlinear(v)),
+                        '   Sangrías…': ?onSangrias,
                       },
                     ),
                   ],
                   [
-                    _Boton(Icons.format_align_left, 'Alinear a la izquierda (Ctrl+L)',
-                        () => _poner(Attribute.leftAlignment), activo: alin == 'left'),
-                    _Boton(Icons.format_align_center, 'Centrar (Ctrl+E)', () => _poner(Attribute.centerAlignment),
+                    _Boton(Icons.format_align_left, _con('Alinear a la izquierda', Orden.izquierda),
+                        () => _hacer(() => controller.alinear('left')), activo: alin == 'left'),
+                    _Boton(Icons.format_align_center, _con('Centrar', Orden.centrar),
+                        () => _hacer(() => controller.alinear('center')),
                         activo: alin == 'center'),
-                    _Boton(Icons.format_align_right, 'Alinear a la derecha', () => _poner(Attribute.rightAlignment),
+                    _Boton(Icons.format_align_right, _con('Alinear a la derecha', Orden.derecha),
+                        () => _hacer(() => controller.alinear('right')),
                         activo: alin == 'right'),
-                    _Boton(Icons.format_align_justify, 'Justificar (Ctrl+J)',
-                        () => _poner(Attribute.justifyAlignment), activo: alin == 'justify'),
+                    _Boton(Icons.format_align_justify, _con('Justificar', Orden.justificar),
+                        () => _hacer(() => controller.alinear('justify')), activo: alin == 'justify'),
                   ],
                 ]),
                 if (margenes.isNotEmpty)
@@ -236,10 +226,10 @@ class Cinta extends StatelessWidget {
                   ]),
                 _Grupo('Insertar', [
                   [
-                    _Boton(Icons.event_outlined, 'Fecha de hoy', onFecha == null ? null : () => _hacer(onFecha!)),
+                    _Boton(Icons.event_outlined, _con('Fecha de hoy', Orden.fecha), onFecha == null ? null : () => _hacer(onFecha!)),
                     _Boton(Icons.draw_outlined, 'Bloque de firma', onFirma == null ? null : () => _hacer(onFirma!)),
                   ],
-                  const [],
+                  [if (onAtajos != null) _Boton(Icons.keyboard_outlined, _con('Atajos de teclado', Orden.ayuda), onAtajos)],
                 ], ultimo: true),
               ],
             ),
@@ -249,15 +239,6 @@ class Cinta extends StatelessWidget {
     );
   }
 }
-
-String _oracion(String s) {
-  final l = s.toLowerCase();
-  return l.replaceAllMapped(RegExp(r'(^|[.!?¿¡]\s+|\n)(\p{L})', unicode: true), (m) => '${m[1]}${m[2]!.toUpperCase()}');
-}
-
-String _titulo(String s) => s
-    .toLowerCase()
-    .replaceAllMapped(RegExp(r'(^|[\s(«"])(\p{L})', unicode: true), (m) => '${m[1]}${m[2]!.toUpperCase()}');
 
 class _Grupo extends StatelessWidget {
   const _Grupo(this.titulo, this.filas, {this.ultimo = false});

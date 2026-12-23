@@ -32,6 +32,11 @@
 <body>
   <div id="carga"><div class="sello">§</div>Cargando…</div>
   <script>
+    // Se guarda la invitación a instalar para ofrecerla desde la aplicación.
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      window.bufeteInstalar = e;
+    });
     window.addEventListener('flutter-first-frame', function () {
       var c = document.getElementById('carga');
       c.style.opacity = '0';
