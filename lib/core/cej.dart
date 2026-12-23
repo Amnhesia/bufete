@@ -438,9 +438,10 @@ final _institucion = RegExp(
   caseSensitive: false,
 );
 
-/// Con qué buscar en la casilla «Parte» del CEJ, que es obligatoria: el primer
-/// apellido de una persona o el comienzo de una razón social, en mayúsculas y
-/// sin tildes, como los escribe el Poder Judicial.
+/// Con qué buscar en la casilla «Parte» del CEJ, que es obligatoria: los dos
+/// apellidos de una persona (el CEJ pide «paterno y materno») o el comienzo de
+/// una razón social, en mayúsculas y sin tildes, como los escribe el Poder
+/// Judicial.
 String parteCej(String nombre, {bool empresa = false}) {
   final limpio = nombre.replaceAll(RegExp(r'\s+'), ' ').trim();
   final sinForma = limpio.replaceFirst(_formaSocietaria, '');
@@ -463,7 +464,7 @@ String parteCej(String nombre, {bool empresa = false}) {
       abierta ? unidades.last.add(p) : unidades.add([p]);
       abierta = particula(p);
     }
-    elegidas = unidades.length < 3 ? unidades.last : unidades[unidades.length - 2];
+    elegidas = unidades.skip(unidades.length < 3 ? unidades.length - 1 : unidades.length - 2).expand((u) => u);
   }
   return _sinTildes(elegidas.join(' '));
 }

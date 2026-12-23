@@ -58,6 +58,7 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
   late final _procedimiento = TextEditingController(text: e?.procedimiento);
   late final _contraparte = TextEditingController(text: e?.contraparte);
   late final _honorarios = TextEditingController(text: e?.honorarios?.toStringAsFixed(2).replaceAll('.00', ''));
+  late final _cejParte = TextEditingController(text: e?.cejParte);
   late final _notas = TextEditingController(text: e?.notas);
   late String? _clienteId = e?.clienteId ?? widget.clienteId;
   late String _materia = e?.materia ?? materias.first;
@@ -79,7 +80,8 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
   @override
   void dispose() {
     for (final c in [
-      _referencia, _titulo, _autos, _organo, _especialista, _procedimiento, _contraparte, _honorarios, _notas,
+      _referencia, _titulo, _autos, _organo, _especialista, _cejParte, _procedimiento, _contraparte, _honorarios,
+      _notas,
     ]) {
       c.dispose();
     }
@@ -93,6 +95,7 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
     Expediente? guardado;
     // Lo que se sabe del CEJ se conserva mientras el número sea el mismo.
     final previo = '${NumeroCej.leer(e?.autos)}' == '${NumeroCej.leer(_autos.text)}' ? e : null;
+    final parte = _cejParte.text.trim().toUpperCase();
     final ok = await intentar(context, () async {
       guardado = await repo.guardarExpediente(Expediente(
         id: e?.id ?? repo.nuevoId(),
@@ -112,7 +115,7 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
         notas: _notas.text.trim(),
         cejRevisado: previo?.cejRevisado,
         cejEstado: previo?.cejEstado,
-        cejParte: previo?.cejParte,
+        cejParte: parte.isEmpty ? null : parte,
       ));
     });
     if (!mounted) return;
@@ -227,6 +230,31 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
                   controller: _especialista,
                   decoration: const InputDecoration(labelText: 'Especialista legal')),
             ]),
+            // Solo si el número es de los que se consultan en el CEJ.
+            ListenableBuilder(
+              listenable: _autos,
+              builder: (context, _) {
+                if (NumeroCej.leer(_autos.text) == null) return const SizedBox.shrink();
+                final cliente = clientes.where((c) => c.id == _clienteId).firstOrNull;
+                final propuesta = parteCej(cliente?.nombre ?? '', empresa: cliente?.esEmpresa ?? false);
+                return Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: TextFormField(
+                    controller: _cejParte,
+                    maxLength: 80,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: InputDecoration(
+                      labelText: 'Parte para buscar en el CEJ',
+                      hintText: propuesta,
+                      helperText: propuesta.isEmpty
+                          ? 'Los dos apellidos o la razón social de cualquiera de las partes.'
+                          : 'Se pone sola al consultar. Vacía, se usa «$propuesta».',
+                      counterText: '',
+                    ),
+                  ),
+                );
+              },
+            ),
             const SizedBox(height: 22),
             Rejilla(columnas: 3, children: [
               DropdownButtonFormField<String>(

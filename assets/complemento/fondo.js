@@ -109,6 +109,12 @@ async function deLaApp(m, remitente) {
         await chrome.windows.update(tab.windowId, { focused: true });
       }
       return { ok: true };
+    case 'identidad':
+      // Pasa a la ventana del CEJ que la pidió. El complemento no la guarda.
+      if (c?.id === m.id && c.lector !== undefined) {
+        await chrome.tabs.sendMessage(c.lector, { tipo: 'identidad', id: c.id, datos: m.datos }).catch(() => {});
+      }
+      return { ok: true };
     case 'documentos':
       if (!c || c.id !== m.id) return { error: 'La consulta ya no está abierta.' };
       await chrome.tabs.sendMessage(c.lector, { tipo: 'documentos', id: c.id, indices: m.indices });
@@ -128,7 +134,7 @@ async function delCej(m, remitente) {
     await guardar({ ...c, parte: m.parte });
     return { ok: true };
   }
-  if (m.tipo === 'detalle') await guardar({ ...c, lector: remitente.tab.id });
+  if (m.tipo === 'detalle' || m.fase === 'identidad') await guardar({ ...c, lector: remitente.tab.id });
   const { de: _, ...mensaje } = m;
   await aLaApp(c, m.tipo === 'detalle' ? { ...mensaje, parte: c.parte } : mensaje);
   return { ok: true };

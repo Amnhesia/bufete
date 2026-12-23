@@ -207,11 +207,11 @@ A SUS ANTECEDENTES
   });
 
   test('con qué se busca en la casilla «Parte»', () {
-    expect(parteCej('Luis Alberto Ramírez Chávez'), 'RAMIREZ');
-    expect(parteCej('Rosa Quispe Mendoza'), 'QUISPE');
+    expect(parteCej('Luis Alberto Ramírez Chávez'), 'RAMIREZ CHAVEZ');
+    expect(parteCej('Rosa Quispe Mendoza'), 'QUISPE MENDOZA');
     expect(parteCej('Ana Ñahui'), 'ÑAHUI');
-    expect(parteCej('María de la Cruz Torres'), 'DE LA CRUZ');
-    expect(parteCej('José Luis Pérez del Castillo'), 'PEREZ');
+    expect(parteCej('María de la Cruz Torres'), 'DE LA CRUZ TORRES');
+    expect(parteCej('José Luis Pérez del Castillo'), 'PEREZ DEL CASTILLO');
     expect(parteCej('Inversiones Santa Rosa S.A.C.', empresa: true), 'INVERSIONES SANTA ROSA');
     expect(parteCej('Transportes El Rápido E.I.R.L.'), 'TRANSPORTES EL RAPIDO');
     expect(parteCej('Logística Andina S.A.'), 'LOGISTICA ANDINA');

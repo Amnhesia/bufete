@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bufete/core/cej.dart';
+import 'package:bufete/core/identidad_cej.dart';
 import 'package:bufete/data/actualizador_cej.dart';
 import 'package:bufete/data/modelos.dart';
 import 'package:bufete/data/repositorio_demo.dart';
@@ -68,13 +69,14 @@ void main() {
   Future<Expediente> guardado(String id) async => (await repo.expedientes()).firstWhere((e) => e.id == id);
   Future<void> reposo() => Future<void>.delayed(const Duration(milliseconds: 60));
 
-  ActualizadorCej actualizar(List<String> ids, {bool conDocumentos = true}) {
+  ActualizadorCej actualizar(List<String> ids, {bool conDocumentos = true, IdentidadCej? Function()? identidad}) {
     final a = ActualizadorCej(
       canal: canal,
       repo: repo,
       cola: [for (final id in ids) exp(id)],
       parteDe: (e) => 'PARTE',
       conDocumentos: conDocumentos,
+      identidad: identidad,
     )..iniciar();
     addTearDown(a.dispose);
     return a;
@@ -231,6 +233,47 @@ void main() {
     canal.responder({'tipo': 'documentos_fin'});
     await reposo();
     expect(a.resultados.single.sinTraer, 5);
+  });
+
+  test('los datos de identidad se ponen solos si están guardados', () async {
+    IdentidadCej? datos;
+    final a = actualizar(['e1'], identidad: () => datos);
+
+    // Sin guardar: se avisa y no se envía nada.
+    canal.responder({'tipo': 'fase', 'fase': 'identidad'});
+    await reposo();
+    expect(a.fase, FaseCej.identidad);
+    expect(a.fase.esperaPersona, isTrue);
+    expect(canal.tipos, ['consultar']);
+
+    // Se guardan en ese momento y se ponen sin volver a empezar.
+    datos = IdentidadCej(
+      tipo: DocumentoCej.dni,
+      numero: '12345678',
+      emision: DateTime(2020, 7, 1),
+      nacimiento: DateTime(1990, 3, 5),
+    );
+    a.ponerIdentidad();
+    expect(canal.enviados.last, {
+      'tipo': 'identidad',
+      'id': canal.id,
+      'datos': {
+        'tipo': 'dni',
+        'numero': '12345678',
+        'verificador': null,
+        'emision': '2020-07-01',
+        'nacimiento': '1990-03-05',
+      },
+    });
+    canal.responder({'tipo': 'fase', 'fase': 'identidad_lista', 'detalle': 'Código de verificación'});
+    await reposo();
+    expect(a.fase, FaseCej.identidadLista);
+    expect(a.detalle, 'Código de verificación');
+
+    // La próxima vez que el CEJ los pida van solos.
+    canal.responder({'tipo': 'fase', 'fase': 'identidad'});
+    await reposo();
+    expect(canal.tipos, ['consultar', 'identidad', 'identidad']);
   });
 
   test('un expediente recién abierto pasa a «En trámite»', () async {

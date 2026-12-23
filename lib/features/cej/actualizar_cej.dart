@@ -11,6 +11,7 @@ import '../../data/puente_cej.dart';
 import '../../widgets/comunes.dart';
 import '../expedientes/cej_panel.dart';
 import 'complemento.dart';
+import 'identidad_cej.dart';
 
 /// Actualiza desde el CEJ los expedientes de la [lista], de uno en uno. Si el
 /// navegador no tiene el complemento, primero explica cómo instalarlo.
@@ -48,6 +49,7 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
       cola: widget.lista,
       parteDe: _parte,
       autorId: ref.read(usuarioProvider)?.id,
+      identidad: () => contenedor.read(identidadCejProvider),
       conDocumentos: ref.read(prefsProvider).getBool(_claveDocumentos) ?? true,
       alGuardar: (e) => refrescarCej(contenedor, e.id),
     )..iniciar();
@@ -200,7 +202,15 @@ class _Estado extends StatelessWidget {
       FaseCej.identidad => (
         Icons.badge_outlined,
         'El CEJ pide validar tu identidad',
-        'Complétalo en su ventana. Esos datos van directos al Poder Judicial: Bufete no los ve ni los guarda.',
+        'Guarda tus datos una vez y se pondrán solos cuando los pida, o complétalos en su ventana.',
+      ),
+      FaseCej.identidadLista => (
+        Icons.badge_outlined,
+        a.detalle == null ? 'Tus datos ya están puestos' : 'Falta un dato de tu identidad',
+        a.detalle == null
+            ? 'Revísalos en la ventana del CEJ y pulsa «Validar».'
+            : 'Completa en la ventana del CEJ: ${a.detalle}. Si lo agregas en «Cambiar mis datos», no tendrás que '
+                  'escribirlo otra vez.',
       ),
       FaseCej.verificacion => (
         Icons.shield_outlined,
@@ -210,8 +220,8 @@ class _Estado extends StatelessWidget {
       FaseCej.sinResultados => (
         Icons.search_off,
         'El CEJ no encontró el expediente',
-        'Revisa en su ventana la casilla «Parte»: basta un apellido o el comienzo de la razón social de cualquiera '
-            'de las partes. La que funcione queda guardada para la próxima vez.',
+        'Revisa en su ventana la casilla «Parte»: los dos apellidos o la razón social de cualquiera de las partes. '
+            'La que funcione queda guardada para la próxima vez.',
       ),
       FaseCej.elegir => (
         Icons.list_alt,
@@ -270,6 +280,14 @@ class _Estado extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
+                      if (a.fase == FaseCej.identidad || a.fase == FaseCej.identidadLista)
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            if (await editarIdentidadCej(context)) a.ponerIdentidad();
+                          },
+                          icon: const Icon(Icons.badge_outlined, size: 18),
+                          label: Text(a.fase == FaseCej.identidad ? 'Guardar mis datos' : 'Cambiar mis datos'),
+                        ),
                       if (a.fase.esperaPersona)
                         OutlinedButton.icon(
                           onPressed: a.mostrarVentana,

@@ -17,6 +17,7 @@ import '../expedientes/expediente_form.dart';
 import '../shell/buscador.dart' show normalizar;
 import 'actualizar_cej.dart';
 import 'complemento.dart';
+import 'identidad_cej.dart';
 
 /// Todos los expedientes judiciales en curso y cuándo se miraron en el CEJ.
 class CejPage extends ConsumerStatefulWidget {
@@ -152,6 +153,7 @@ class _ComoRevisar extends ConsumerWidget {
     final admin = ref.watch(usuarioProvider)?.esAdmin ?? false;
     final version = ref.watch(complementoCejProvider);
     final instalado = version != null && !complementoAnticuado(version);
+    final telefono = MediaQuery.sizeOf(context).width < 700;
     final contenido = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -190,11 +192,15 @@ class _ComoRevisar extends ConsumerWidget {
                 label: Text(version == null ? 'Instalar el complemento' : 'Actualizar el complemento'),
               ),
               Text(
-                'Hace falta una sola vez, en la computadora donde trabajas.',
+                version == null
+                    ? 'Hace falta una sola vez, en la computadora donde trabajas.'
+                    : 'Tienes la versión $version. La $versionComplemento pone también tus datos de identidad.',
                 style: TextStyle(color: t.tenue, fontSize: 13),
               ),
             ],
           ),
+        // En el teléfono no hay complemento que los ponga.
+        if (!telefono) ...[const SizedBox(height: 10), const _MisDatos()],
         const SizedBox(height: 4),
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -211,7 +217,7 @@ class _ComoRevisar extends ConsumerWidget {
       ],
     );
     // En el teléfono, plegado: si no, ocupa toda la primera pantalla.
-    if (MediaQuery.sizeOf(context).width < 700) {
+    if (telefono) {
       return Card(
         clipBehavior: Clip.antiAlias,
         child: ExpansionTile(
@@ -226,6 +232,44 @@ class _ComoRevisar extends ConsumerWidget {
     }
     return Card(
       child: Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 10), child: contenido),
+    );
+  }
+}
+
+/// Los datos que el CEJ pide a quien consulta, guardados o por guardar.
+class _MisDatos extends ConsumerWidget {
+  const _MisDatos();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Tonos.of(context);
+    final datos = ref.watch(identidadCejProvider);
+    if (datos != null) {
+      return Row(
+        children: [
+          Icon(Icons.badge_outlined, size: 18, color: t.ok),
+          const SizedBox(width: 8),
+          Flexible(child: Text('Tus datos para el CEJ están guardados: ${datos.resumen}.')),
+          const SizedBox(width: 4),
+          TextButton(onPressed: () => editarIdentidadCej(context), child: const Text('Cambiar')),
+        ],
+      );
+    }
+    return Wrap(
+      spacing: 12,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        OutlinedButton.icon(
+          onPressed: () => editarIdentidadCej(context),
+          icon: const Icon(Icons.badge_outlined, size: 18),
+          label: const Text('Guardar mis datos para el CEJ'),
+        ),
+        Text(
+          'El CEJ pide tu documento antes de consultar: guárdalo una vez y se pone solo.',
+          style: TextStyle(color: t.tenue, fontSize: 13),
+        ),
+      ],
     );
   }
 }

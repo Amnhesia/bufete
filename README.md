@@ -108,8 +108,9 @@ También se puede publicar en GitHub Pages: el flujo `.github/workflows/pages.ym
 Una página web no puede leer otra, así que la lectura del CEJ la hace un complemento para Chrome, Edge, Brave u Opera de computadora. Se descarga desde la propia aplicación (*Seguimiento CEJ → Instalar el complemento*), que lo arma con la dirección en la que está publicada, y se carga una sola vez desde `chrome://extensions` con *Modo de desarrollador → Cargar descomprimida*. Para repartirlo a todo un estudio conviene publicarlo como no listado en la Chrome Web Store.
 
 - Solo actúa en la ventana del CEJ que abre la aplicación, no en otras pestañas del CEJ. No tiene acceso a ninguna otra página.
-- Rellena el número y la casilla *Parte* (un apellido o la razón social del cliente). Si el CEJ no lo encuentra, se corrige en su ventana y la que funcione queda guardada en el expediente.
-- El captcha, la validación de identidad y cualquier otra verificación los completa la persona en la página del CEJ. El complemento no los lee, no los guarda ni los envía a ningún sitio.
+- Rellena el número y la casilla *Parte* (los dos apellidos o la razón social del cliente), y los repone si la página los vacía. La *Parte* se puede fijar en el formulario del expediente; si el CEJ no lo encuentra, se corrige en su ventana y la que funcione queda guardada.
+- La *Validación de identidad del consultante* se rellena con los datos que cada usuario guarda en *Seguimiento CEJ → Guardar mis datos para el CEJ*. Quedan solo en su navegador (`lib/core/identidad_cej.dart`): no van a la base de datos ni a la copia de Excel, y el complemento no los guarda. La persona los revisa y pulsa *Validar*.
+- El captcha y cualquier otra verificación los completa la persona en la página del CEJ. El complemento no los lee ni los envía a ningún sitio.
 - Antes de guardar se comprueba que el detalle sea del mismo expediente. Los archivos se traen de uno en uno, con una pausa, y como mucho 15 por actualización.
 - Si el CEJ cambia de diseño y no se reconoce el detalle, no se anota nada. Los nombres de las casillas están al principio de cada bloque de `assets/complemento/cej.js`. Al cambiar el complemento hay que subir la versión en `manifest.json` y en `lib/core/complemento.dart`.
 

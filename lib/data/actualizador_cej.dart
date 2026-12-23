@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../core/cej.dart';
+import '../core/identidad_cej.dart';
 import 'modelos.dart';
 import 'repositorio.dart';
 
@@ -18,7 +19,12 @@ enum FaseCej {
 
   /// La persona tiene que escribir el código de la imagen.
   captcha,
+
+  /// El CEJ pide el documento de quien consulta.
   identidad,
+
+  /// El documento ya está puesto: falta revisarlo y pulsar «Validar».
+  identidadLista,
   verificacion,
   sinResultados,
 
@@ -36,11 +42,13 @@ enum FaseCej {
   terminado;
 
   /// Espera algo de la persona en la ventana del CEJ.
-  bool get esperaPersona => const {captcha, identidad, verificacion, sinResultados, elegir}.contains(this);
+  bool get esperaPersona =>
+      const {captcha, identidad, identidadLista, verificacion, sinResultados, elegir}.contains(this);
 
   static FaseCej? desde(Object? s) => switch (s) {
     'captcha' => captcha,
     'identidad' => identidad,
+    'identidad_lista' => identidadLista,
     'verificacion' => verificacion,
     'sin_resultados' => sinResultados,
     'elegir' => elegir,
@@ -112,6 +120,7 @@ class ActualizadorCej extends ChangeNotifier {
     required this.cola,
     required this.parteDe,
     this.autorId,
+    this.identidad,
     this.conDocumentos = true,
     this.alGuardar,
   }) : assert(cola.isNotEmpty);
@@ -126,6 +135,9 @@ class ActualizadorCej extends ChangeNotifier {
   /// Con qué se rellena la casilla «Parte» del CEJ.
   final String Function(Expediente e) parteDe;
   final String? autorId;
+
+  /// Documento de quien consulta, si lo guardó en este navegador.
+  final IdentidadCej? Function()? identidad;
 
   /// Avisa de que un expediente quedó guardado.
   final void Function(Expediente e)? alGuardar;
@@ -174,6 +186,11 @@ class ActualizadorCej extends ChangeNotifier {
     } else {
       _siguiente();
     }
+  }
+
+  /// Escribe el documento guardado en la ventana del CEJ que lo pide.
+  void ponerIdentidad() {
+    if (identidad?.call() case final d?) canal.enviar({'tipo': 'identidad', 'id': _id, 'datos': d.toMap()});
   }
 
   /// Trae al frente la ventana del CEJ.
@@ -244,7 +261,9 @@ class ActualizadorCej extends ChangeNotifier {
       switch (m['tipo']) {
         case 'fase':
           final f = FaseCej.desde(m['fase']);
-          if (f != null && _cambios == null) _pasar(f, m['detalle'] as String?);
+          if (f == null || _cambios != null) return;
+          _pasar(f, m['detalle'] as String?);
+          if (f == FaseCej.identidad) ponerIdentidad();
         case 'detalle':
           if (_cambios == null) await _registrar(m);
         case 'documento':
