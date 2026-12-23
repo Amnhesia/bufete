@@ -20,6 +20,7 @@ Hecha con Flutter (web) y Supabase (Postgres, autenticación y funciones).
 - **Consulta de DNI y RUC.** Con la API de RomSystems, al escribir un DNI se rellenan nombres y apellidos; con un RUC, la razón social y el domicilio fiscal (y se avisa si el contribuyente está de baja o no habido). Ocupación, estado civil y domicilio real se escriben a mano. Funciona en la ficha del cliente y en cada DNI o RUC de las plantillas.
 - **Avisos por correo.** Recordatorio al responsable con la antelación elegida y el mismo día; aviso al cliente cuando se marca el plazo para ello; alerta si un vencimiento se queda sin marcar como hecho; agenda semanal los lunes. También se puede escribir al cliente desde la ficha del expediente. Todo queda en un historial.
 - **Seguimiento del CEJ.** Una sección del menú reúne todos los expedientes judiciales en curso: los que toca revisar en la Consulta de Expedientes Judiciales del Poder Judicial (primero los nunca revisados y los más antiguos), los que están al día con la fecha de su próxima revisión, y los que están ante un juzgado o sala sin un número válido. Cada fila tiene el número listo para copiar y las acciones de revisión; el contador del menú indica cuántos esperan. Dentro de cada expediente, el número aparece además desglosado por distrito, órgano y especialidad. **Actualizar** abre el CEJ en una miniventana al costado con el número ya puesto; la persona escribe el captcha y el resto se hace solo: el estado y la etapa, el especialista, los escritos y resoluciones nuevos y sus archivos quedan en el expediente, y desde cada resolución se puede calcular el plazo. *Actualizar pendientes* recorre todos los que toca revisar en la misma ventana. Hace falta un [complemento del navegador](#complemento-para-el-cej); sin él, se copia el detalle del CEJ y se pega. El inicio y el correo de los lunes recuerdan qué expedientes llevan tiempo sin revisar (cada 7 días por defecto, configurable).
+- **Qué toca hacer.** En cada expediente, la aplicación lee todos los actuados (los del CEJ y los anotados a mano) y dice en qué etapa está el proceso, qué significa cada uno, qué tiene que hacer el estudio, hasta cuándo, qué plazos corren para la otra parte y qué viene después. Distingue más de veinte vías: las civiles, ejecución, no contencioso, alimentos, familia, filiación, violencia, laboral, contencioso administrativo, amparo y hábeas corpus, penal, y los procedimientos administrativo, tributario, notarial y de conciliación. Las audiencias y los plazos del cliente que salen de un actuado nuevo se marcan solos en la agenda, y las reprogramaciones los mueven; se puede desactivar en *Ajustes → Agenda*. [Cómo funciona](#lectura-de-los-actuados).
 - **Página para el cliente.** Desde el expediente se crea una dirección de solo lectura, con caducidad, para que el cliente vea el estado del asunto, las próximas audiencias y citas, las novedades que el estudio marque como visibles y los documentos que comparta. No necesita cuenta; el estudio puede anularla o generar otra en cualquier momento y ve cuántas veces se abrió.
 - **Copia de seguridad en Excel.** El administrador descarga en un solo .xlsx los expedientes, clientes, agenda, actuaciones, horas, escritos, plantillas, la lista de documentos, usuarios y correos enviados, una hoja por apartado, con fechas e importes en formato de Excel.
 - **Usuarios y permisos.** Alta por invitación, con tres roles (administrador, abogado, asistente). Los permisos se aplican en la base de datos con RLS, no solo en la interfaz.
@@ -114,11 +115,24 @@ Una página web no puede leer otra, así que la lectura del CEJ la hace un compl
 - Antes de guardar se comprueba que el detalle sea del mismo expediente. Los archivos se traen de uno en uno, con una pausa, y como mucho 15 por actualización.
 - Si el CEJ cambia de diseño y no se reconoce el detalle, no se anota nada. Los nombres de las casillas están al principio de cada bloque de `assets/complemento/cej.js`. Al cambiar el complemento hay que subir la versión en `manifest.json` y en `lib/core/complemento.dart`.
 
+## Lectura de los actuados
+
+`lib/core/analisis/` es un motor de reglas, sin servidor ni servicios externos: los actuados no salen del navegador.
+
+- `lenguaje.dart` normaliza la sumilla y saca fechas, horas y plazos; `actos.dart` decide qué ocurrió en cada actuado (unos cien hechos distintos, a quién se dirige, quién lo presentó); `vias.dart` averigua el tipo de proceso; `analisis.dart` recorre el expediente en orden, abre los deberes con su plazo legal y los cierra con lo que vino después; `agenda.dart` decide qué se marca o se mueve en el calendario.
+- Necesita saber a quién defiende el estudio (*El cliente es*, en el expediente). Si no se sabe, lo pregunta y no marca los plazos que dependen de eso.
+- El plazo que escribe la resolución manda sobre el de la ley, salvo en los recursos. Cada plazo cita su norma.
+- El CEJ da la fecha de la resolución, no la de la notificación. Hasta que alguien la confirma, el vencimiento se cuenta desde la resolución (sale antes que el real, nunca después) y se avisa.
+- Nunca da nada por cumplido en la agenda ni vuelve a crear lo que se borró. Cuando un actuado deja sin sentido un plazo ya marcado, lo dice y espera a que la persona lo quite.
+- Lo que no reconoce lo dice, en lugar de adivinar. Una sumilla puede callar algo importante: hay que leer la resolución.
+- `test/datos/actuados.txt` guarda cerca de 300 sumillas con la lectura revisada de cada una. Para enseñarle una redacción nueva, se añade ahí y se ajusta `actos.dart` hasta que todas pasen.
+
 ## Estructura
 
 ```
 lib/
-  core/        cómputo de plazos y plazos legales, plantillas, importes en letras,
+  core/        lectura de los actuados (analisis/), cómputo de plazos y plazos
+               legales, plantillas, importes en letras,
                Word (.docx), importación de modelos, lectura de membretes,
                lectura del CEJ, Excel (.xlsx), consulta de DNI/RUC, .ics, tema
   data/        modelos, repositorio (Supabase y demostración), providers
@@ -132,7 +146,7 @@ assets/
   membretes/   dos membretes de ejemplo (.docx)
   ejemplos/    documentos ficticios para la demostración (.pdf)
   complemento/ extensión del navegador para el CEJ
-test/          plazos, plazos legales, plantillas, importes en letras, documento,
+test/          lectura de actuados, plazos, plazos legales, plantillas, importes en letras, documento,
                membretes, consulta, importación de Word, CEJ, Excel y página del cliente
 ```
 

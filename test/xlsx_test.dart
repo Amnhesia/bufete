@@ -63,10 +63,14 @@ void main() {
           apertura: DateTime(2026, 3, 1),
           estado: EstadoExpediente.tramite,
           responsableId: 'u1',
+          posicion: Posicion.demandada,
           honorarios: 8000,
         ),
       ],
       plazos: [Plazo(id: 'p1', titulo: 'Absolver excepciones', fecha: ahora, expedienteId: 'e1')],
+      actuaciones: [
+        Actuacion(id: 'a1', expedienteId: 'e1', fecha: ahora, texto: 'CEJ · AUTO ADMISORIO', origen: 'cej', notificado: DateTime(2026, 12, 21)),
+      ],
       horas: [
         RegistroHoras(id: 'h1', expedienteId: 'e1', fecha: ahora, minutos: 90, concepto: 'Estudio del caso'),
       ],
@@ -82,6 +86,9 @@ void main() {
     expect(expedientes, contains('Inversiones Andinas S.A.C.'));
     expect(expedientes, contains('Rosa Quispe'));
     expect(expedientes, contains('En trámite'));
+    expect(expedientes, allOf(contains('El cliente es'), contains('Demandado')));
+    // La notificación confirmada, de la que cuentan los plazos.
+    expect(_parte(zip, 'xl/worksheets/sheet4.xml'), allOf(contains('Notificado'), contains('<v>46377.0</v>')));
     final horas = _parte(zip, 'xl/worksheets/sheet5.xml');
     expect(horas, contains('<v>1.5</v>'));
     expect(horas, contains('2026-001'));

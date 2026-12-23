@@ -6,6 +6,7 @@ import '../../core/cej.dart';
 import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
+import '../../data/novedades.dart';
 import '../../data/providers.dart';
 import '../../data/puente_cej.dart';
 import '../../data/seguimiento_cej.dart';
@@ -20,6 +21,7 @@ void refrescarCej(ProviderContainer c, String expedienteId) {
   c.invalidate(archivosProvider);
   c.invalidate(actuacionesProvider(expedienteId));
   c.invalidate(actividadProvider);
+  c.invalidate(plazosProvider);
 }
 
 /// Abre el diálogo para pegar el detalle copiado del CEJ.
@@ -182,30 +184,34 @@ class _PegarCejState extends ConsumerState<_PegarCej> {
   Future<void> _registrar(Set<String> registradas) async {
     setState(() => _guardando = true);
     final l = _lectura;
+    final repo = ref.read(repoProvider);
+    final autor = ref.read(usuarioProvider)?.id;
     var nuevos = 0;
+    var novedades = const Novedades();
     final ok = await intentar(context, () async {
-      final lista = await ref.read(repoProvider).registrarRevisionCej(
-            widget.e,
-            movimientos: l.movimientos,
-            estado: l.situacion,
-            especialista: _actualizarEspecialista ? distintoDelCej(l.especialista, widget.e.especialista) : null,
-            organo: _actualizarOrgano ? distintoDelCej(l.organo, widget.e.organo) : null,
-            autorId: ref.read(usuarioProvider)?.id,
-          );
-      nuevos = lista.length;
+      novedades = await conAgenda(repo, widget.e.id, autorId: autor, () async {
+        final lista = await repo.registrarRevisionCej(
+              widget.e,
+              movimientos: l.movimientos,
+              estado: l.situacion,
+              especialista: _actualizarEspecialista ? distintoDelCej(l.especialista, widget.e.especialista) : null,
+              organo: _actualizarOrgano ? distintoDelCej(l.organo, widget.e.organo) : null,
+              autorId: autor,
+            );
+        nuevos = lista.length;
+      });
     });
     if (!mounted) return;
     setState(() => _guardando = false);
     if (!ok) return;
     refrescarCej(ProviderScope.containerOf(context, listen: false), widget.e.id);
     Navigator.pop(context);
-    aviso(
-        context,
-        switch (nuevos) {
-          0 => 'Sin movimientos nuevos. Revisión anotada.',
-          1 => '1 movimiento nuevo en el historial',
-          _ => '$nuevos movimientos nuevos en el historial',
-        });
+    final hecho = switch (nuevos) {
+      0 => 'Sin movimientos nuevos. Revisión anotada.',
+      1 => '1 movimiento nuevo en el historial',
+      _ => '$nuevos movimientos nuevos en el historial',
+    };
+    aviso(context, [hecho, ?resumenAgenda(novedades.agenda), ?novedades.error].join('. '), error: novedades.error != null);
   }
 
   @override

@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/analisis/analisis.dart';
 import '../core/dias_habiles.dart';
 import 'modelos.dart';
+import 'novedades.dart';
 import 'repositorio.dart';
 
 /// Se sobrescribe en `main` con la implementación que toque.
@@ -63,9 +65,14 @@ final expedientesPorIdProvider = Provider<Map<String, Expediente>>((ref) => {
     });
 
 final calendarioProcesalProvider = Provider<CalendarioProcesal>((ref) {
-  final a = ref.watch(ajustesProvider).value ?? const Ajustes();
-  return CalendarioProcesal(
-    diaDelJuez: a.diaDelJuez,
-    festivos: a.festivos.toSet(),
-  );
+  return calendarioDe(ref.watch(ajustesProvider).value ?? const Ajustes());
+});
+
+/// Lectura del expediente: qué dice cada actuado y qué toca hacer. Nula
+/// mientras se cargan.
+final analisisProvider = Provider.family<Analisis?, String>((ref, id) {
+  final e = ref.watch(expedientesPorIdProvider)[id];
+  final actos = ref.watch(actuacionesProvider(id)).value;
+  if (e == null || actos == null) return null;
+  return analizar(e, actos, calendario: ref.watch(calendarioProcesalProvider), hoy: DateTime.now());
 });

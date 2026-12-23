@@ -162,6 +162,7 @@ class _DespachoState extends ConsumerState<_Despacho> {
   late int _aviso = widget.ajustes.avisoDias;
   late bool _resumen = widget.ajustes.resumenSemanal;
   late int _cej = widget.ajustes.cejDias;
+  late bool _agendaAuto = widget.ajustes.agendaAuto;
 
   @override
   void dispose() {
@@ -186,6 +187,7 @@ class _DespachoState extends ConsumerState<_Despacho> {
             tamano: _tamano,
             membreteId: widget.ajustes.membreteId,
             cejDias: _cej,
+            agendaAuto: _agendaAuto,
           )),
       hecho: 'Ajustes guardados',
     );
@@ -299,6 +301,18 @@ class _DespachoState extends ConsumerState<_Despacho> {
                 ),
             ]),
         ]),
+      ),
+      const SizedBox(height: 20),
+      Seccion(
+        titulo: 'Agenda',
+        child: SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _agendaAuto,
+          onChanged: e ? (v) => setState(() => _agendaAuto = v) : null,
+          title: const Text('Marcar solos los plazos de los actuados nuevos'),
+          subtitle: const Text('Al actualizar desde el CEJ o anotar una notificación, las audiencias y los plazos '
+              'del cliente pasan a la agenda. Apagado, solo se proponen en el expediente'),
+        ),
       ),
       const SizedBox(height: 20),
       Seccion(

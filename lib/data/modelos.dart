@@ -201,6 +201,17 @@ const materias = [
   'Administrativo',
 ];
 
+/// En qué lado del proceso está el cliente: quien demanda, denuncia o ejecuta,
+/// o aquel contra quien se dirige.
+enum Posicion {
+  actora,
+  demandada;
+
+  static Posicion? desde(String? s) => values.where((p) => p.name == s).firstOrNull;
+
+  Posicion get contraria => this == actora ? demandada : actora;
+}
+
 class Expediente {
   const Expediente({
     required this.id,
@@ -221,6 +232,7 @@ class Expediente {
     this.cejRevisado,
     this.cejEstado,
     this.cejParte,
+    this.posicion,
   });
 
   final String id;
@@ -256,6 +268,9 @@ class Expediente {
   /// Apellido o razón social con que el CEJ encontró el expediente.
   final String? cejParte;
 
+  /// Lado del cliente en el proceso. De él depende qué toca hacer.
+  final Posicion? posicion;
+
   bool get activo => estado != EstadoExpediente.archivado;
 
   factory Expediente.fromMap(Map<String, dynamic> m) => Expediente(
@@ -277,6 +292,7 @@ class Expediente {
         cejRevisado: _fechaOpt(m['cej_revisado']),
         cejEstado: _texto(m['cej_estado']),
         cejParte: _texto(m['cej_parte']),
+        posicion: Posicion.desde(m['posicion'] as String?),
       );
 
   Map<String, dynamic> toMap() => {
@@ -298,6 +314,7 @@ class Expediente {
         'cej_revisado': cejRevisado?.toUtc().toIso8601String(),
         'cej_estado': cejEstado,
         'cej_parte': cejParte,
+        'posicion': posicion?.name,
       };
 
   Expediente copyWith({
@@ -307,6 +324,7 @@ class Expediente {
     String? cejParte,
     String? especialista,
     String? organo,
+    Posicion? posicion,
   }) =>
       Expediente.fromMap({
         ...toMap(),
@@ -316,6 +334,7 @@ class Expediente {
         'cej_parte': ?cejParte,
         'especialista': ?especialista,
         'organo': ?organo,
+        'posicion': ?posicion?.name,
       });
 }
 
@@ -346,6 +365,7 @@ class Plazo {
     this.completado = false,
     this.avisoDias = 3,
     this.avisarCliente = false,
+    this.clave,
   });
 
   final String id;
@@ -362,6 +382,10 @@ class Plazo {
   /// Días de antelación con que se envía el recordatorio por correo.
   final int avisoDias;
   final bool avisarCliente;
+
+  /// Actuado y regla de los que salió, si lo propuso la lectura del
+  /// expediente. Evita marcar lo mismo dos veces.
+  final String? clave;
 
   bool vencido([DateTime? ahora]) {
     if (completado) return false;
@@ -384,6 +408,7 @@ class Plazo {
         completado: m['completado'] as bool? ?? false,
         avisoDias: m['aviso_dias'] as int? ?? 3,
         avisarCliente: m['avisar_cliente'] as bool? ?? false,
+        clave: _texto(m['clave']),
       );
 
   Map<String, dynamic> toMap() => {
@@ -399,10 +424,15 @@ class Plazo {
         'completado': completado,
         'aviso_dias': avisoDias,
         'avisar_cliente': avisarCliente,
+        'clave': clave,
       };
 
-  Plazo copyWith({bool? completado}) =>
-      Plazo.fromMap({...toMap(), 'completado': completado ?? this.completado});
+  Plazo copyWith({bool? completado, String? descripcion, bool? avisarCliente}) => Plazo.fromMap({
+        ...toMap(),
+        'completado': completado ?? this.completado,
+        'descripcion': descripcion ?? this.descripcion,
+        'avisar_cliente': avisarCliente ?? this.avisarCliente,
+      });
 }
 
 class Actuacion {
@@ -415,6 +445,8 @@ class Actuacion {
     this.visibleCliente = false,
     this.origen = 'manual',
     this.clave,
+    this.notificado,
+    this.casilla = false,
   });
 
   final String id;
@@ -432,6 +464,13 @@ class Actuacion {
   /// Huella del movimiento del CEJ, para no importarlo dos veces.
   final String? clave;
 
+  /// Día en que se notificó. El CEJ no lo dice: lo confirma el estudio y desde
+  /// ahí se cuentan los plazos.
+  final DateTime? notificado;
+
+  /// Llegó por casilla electrónica: [notificado] es el día en que ingresó.
+  final bool casilla;
+
   bool get delCej => origen == 'cej';
 
   factory Actuacion.fromMap(Map<String, dynamic> m) => Actuacion(
@@ -443,6 +482,8 @@ class Actuacion {
         visibleCliente: m['visible_cliente'] as bool? ?? false,
         origen: m['origen'] as String? ?? 'manual',
         clave: _texto(m['clave']),
+        notificado: _fechaOpt(m['notificado']),
+        casilla: m['casilla'] as bool? ?? false,
       );
 
   Map<String, dynamic> toMap() => {
@@ -454,10 +495,19 @@ class Actuacion {
         'visible_cliente': visibleCliente,
         'origen': origen,
         'clave': clave,
+        'notificado': notificado?.toIso8601String().substring(0, 10),
+        'casilla': casilla,
       };
 
   Actuacion copyWith({bool? visibleCliente}) =>
       Actuacion.fromMap({...toMap(), 'visible_cliente': visibleCliente ?? this.visibleCliente});
+
+  /// Con la fecha de notificación confirmada, o sin ella si [dia] es nulo.
+  Actuacion conNotificacion(DateTime? dia, {bool casilla = false}) => Actuacion.fromMap({
+        ...toMap(),
+        'notificado': dia?.toIso8601String().substring(0, 10),
+        'casilla': dia != null && casilla,
+      });
 }
 
 enum CategoriaArchivo {
@@ -856,6 +906,7 @@ class Ajustes {
     this.tamano = 12,
     this.membreteId,
     this.cejDias = 7,
+    this.agendaAuto = true,
   });
 
   /// Nombre del estudio jurídico.
@@ -884,6 +935,10 @@ class Ajustes {
   /// en trámite. 0 desactiva el aviso.
   final int cejDias;
 
+  /// Marcar en la agenda, sin preguntar, los plazos y audiencias que se leen
+  /// en los actuados nuevos.
+  final bool agendaAuto;
+
   factory Ajustes.fromMap(Map<String, dynamic> m) => Ajustes(
         despacho: m['despacho'] as String? ?? 'Mi estudio',
         ciudad: m['ciudad'] as String? ?? 'Lima',
@@ -898,6 +953,7 @@ class Ajustes {
         tamano: (m['tamano'] as num?)?.toDouble() ?? 12,
         membreteId: m['membrete_id'] as String?,
         cejDias: (m['cej_dias'] as num?)?.toInt() ?? 7,
+        agendaAuto: m['agenda_auto'] as bool? ?? true,
       );
 
   Map<String, dynamic> toMap() => {
@@ -912,10 +968,12 @@ class Ajustes {
         'tamano': tamano,
         'membrete_id': membreteId,
         'cej_dias': cejDias,
+        'agenda_auto': agendaAuto,
       };
 
-  Ajustes copyWith({String? membreteId, bool quitarMembrete = false}) => Ajustes.fromMap({
+  Ajustes copyWith({String? membreteId, bool quitarMembrete = false, bool? agendaAuto}) => Ajustes.fromMap({
         ...toMap(),
+        'agenda_auto': agendaAuto ?? this.agendaAuto,
         'membrete_id': quitarMembrete ? null : membreteId ?? this.membreteId,
       });
 }

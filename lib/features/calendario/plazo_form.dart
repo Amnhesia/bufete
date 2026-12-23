@@ -87,6 +87,9 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
       _computo,
       casilla: _casilla && _casillaAplicable,
       judicial: _legal?.judicial ?? true,
+      traslada: _legal?.traslada ?? true,
+      // En el contencioso administrativo surte efecto al día siguiente.
+      diasCasilla: _legal?.area == AreaPlazo.contencioso ? 1 : 2,
     );
   }
 
@@ -152,6 +155,7 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
           completado: p?.completado ?? false,
           avisoDias: _aviso,
           avisarCliente: _avisarCliente && _expediente != null,
+          clave: p?.clave,
         )));
     if (!mounted) return;
     setState(() => _guardando = false);
@@ -311,8 +315,11 @@ class _PlazoFormState extends ConsumerState<_PlazoForm> {
                   value: _casilla,
                   onChanged: (v) => setState(() => _casilla = v!),
                   title: const Text('Notificada por casilla electrónica (SINOE)'),
-                  subtitle: const Text('Surte efecto el segundo día hábil siguiente al ingreso y el plazo '
-                      'corre desde el día siguiente (art. 155-C LOPJ)'),
+                  subtitle: Text(_legal?.area == AreaPlazo.contencioso
+                      ? 'En lo contencioso administrativo surte efecto el día hábil siguiente al ingreso '
+                          'y el plazo corre desde el día siguiente'
+                      : 'Surte efecto el segundo día hábil siguiente al ingreso y el plazo '
+                          'corre desde el día siguiente (art. 155-C LOPJ)'),
                 ),
               const SizedBox(height: 8),
               Container(

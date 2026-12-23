@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../core/cej.dart';
 import '../core/identidad_cej.dart';
 import 'modelos.dart';
+import 'novedades.dart';
 import 'repositorio.dart';
 
 /// Por dónde se habla con el complemento del navegador.
@@ -60,7 +61,14 @@ enum FaseCej {
 
 /// Lo que cambió en un expediente.
 class CambiosCej {
-  CambiosCej(this.expediente, {this.nuevos = const [], this.estado, this.especialista, this.archivado = false});
+  CambiosCej(
+    this.expediente, {
+    this.nuevos = const [],
+    this.estado,
+    this.especialista,
+    this.archivado = false,
+    this.novedades = const Novedades(),
+  });
 
   /// Tal como estaba antes de actualizarlo.
   final Expediente expediente;
@@ -72,6 +80,9 @@ class CambiosCej {
 
   /// El CEJ lo da por archivado o concluido y aquí sigue en curso.
   final bool archivado;
+
+  /// Qué significa lo nuevo y qué se marcó en la agenda.
+  Novedades novedades;
 
   int documentos = 0;
 
@@ -330,16 +341,19 @@ class ActualizadorCej extends ChangeNotifier {
     _pasar(FaseCej.guardando);
     final especialista = distintoDelCej(l.especialista, e.especialista);
     final parte = (m['parte'] as String?)?.trim();
-    final nuevos = await repo.registrarRevisionCej(
-      e,
-      movimientos: l.movimientos,
-      estado: l.situacion,
-      especialista: especialista,
-      // El nombre que escribió el estudio se respeta; solo se completa si falta.
-      organo: e.organo == null ? l.organo : null,
-      parte: parte == null || parte.isEmpty ? null : parte,
-      autorId: autorId,
-    );
+    var nuevos = const <MovimientoCej>[];
+    final novedades = await conAgenda(repo, e.id, autorId: autorId, () async {
+      nuevos = await repo.registrarRevisionCej(
+        e,
+        movimientos: l.movimientos,
+        estado: l.situacion,
+        especialista: especialista,
+        // El nombre que escribió el estudio se respeta; solo se completa si falta.
+        organo: e.organo == null ? l.organo : null,
+        parte: parte == null || parte.isEmpty ? null : parte,
+        autorId: autorId,
+      );
+    });
     if (_cerrado || id != _id) return;
     final cambios = _cambios = CambiosCej(
       e,
@@ -347,6 +361,7 @@ class ActualizadorCej extends ChangeNotifier {
       estado: distintoDelCej(l.situacion, e.cejEstado),
       especialista: especialista,
       archivado: l.archivado && e.activo,
+      novedades: novedades,
     );
     alGuardar?.call(e);
 

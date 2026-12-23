@@ -425,31 +425,31 @@ class RepositorioDemo extends Repositorio {
           estado: EstadoExpediente.tramite, autos: '04127-2026-0-1801-JR-CI-05',
           procedimiento: 'Proceso abreviado', organo: '5.° Juzgado Especializado en lo Civil de Lima',
           especialista: 'Karina Vásquez Soto', contraparte: 'Constructora Vega Alta S.A.C.',
-          responsableId: rosa, honorarios: 8500, apertura: dia(-96)),
+          posicion: Posicion.actora, responsableId: rosa, honorarios: 8500, apertura: dia(-96)),
       Expediente(id: 'e2', referencia: '2026-038', clienteId: 'c2', materia: 'Laboral',
           titulo: 'Pago de beneficios sociales',
           estado: EstadoExpediente.tramite, autos: '02210-2026-0-1801-JR-LA-03',
           procedimiento: 'Proceso ordinario laboral',
           organo: '3.° Juzgado Especializado de Trabajo Permanente de Lima',
           especialista: 'Renzo Gutiérrez Lira', contraparte: 'Logística Andina S.A.',
-          responsableId: carlos, honorarios: 4500, apertura: dia(-61),
+          posicion: Posicion.actora, responsableId: carlos, honorarios: 4500, apertura: dia(-61),
           cejRevisado: dia(-9), cejEstado: 'EN TRÁMITE'),
       Expediente(id: 'e3', referencia: '2026-041', clienteId: 'c3', materia: 'Familia',
           titulo: 'Alimentos', autos: '01187-2026-0-1817-JP-FC-02',
           procedimiento: 'Proceso único', organo: '2.° Juzgado de Paz Letrado de La Molina',
           especialista: 'Diana Rojas Céspedes', contraparte: 'Raúl Fernando Castañeda Ruiz',
-          responsableId: rosa, honorarios: 2500, apertura: dia(-40),
+          posicion: Posicion.actora, responsableId: rosa, honorarios: 2500, apertura: dia(-40),
           cejRevisado: dia(-3), cejEstado: 'EN TRÁMITE'),
       Expediente(id: 'e4', referencia: '2026-044', clienteId: 'c4', materia: 'Contencioso administrativo',
           titulo: 'Nulidad de resolución administrativa', autos: '03562-2026-0-1801-JR-CA-12',
           procedimiento: 'Proceso especial',
           organo: '12.° Juzgado Especializado en lo Contencioso Administrativo de Lima',
           contraparte: 'Superintendencia de Transporte Terrestre de Personas, Carga y Mercancías',
-          responsableId: carlos, honorarios: 6000, apertura: dia(-22)),
+          posicion: Posicion.actora, responsableId: carlos, honorarios: 6000, apertura: dia(-22)),
       Expediente(id: 'e5', referencia: '2026-019', clienteId: 'c5', materia: 'Conciliación',
           titulo: 'Cobro de cuotas de mantenimiento',
           procedimiento: 'Conciliación extrajudicial', organo: 'Centro de Conciliación Paz y Concordia',
-          contraparte: 'Gonzalo Pardo Espinoza', responsableId: carlos,
+          contraparte: 'Gonzalo Pardo Espinoza', posicion: Posicion.actora, responsableId: carlos,
           estado: EstadoExpediente.suspendido, honorarios: 900, apertura: dia(-170)),
       Expediente(id: 'e6', referencia: '2025-112', clienteId: 'c1', materia: 'Notarial',
           titulo: 'Compraventa de local comercial', procedimiento: 'Escritura pública',
@@ -493,11 +493,25 @@ class RepositorioDemo extends Repositorio {
         Actuacion(id: 'a${a++}', expedienteId: exp, fecha: dia(d, 12), texto: texto, autorId: autor,
                 visibleCliente: cliente)
             .toMap());
+    // Movimientos tal como los deja el seguimiento del CEJ.
+    void cej(String exp, int d, String acto, String sumilla, {String? res}) => poner(T.actuaciones,
+        Actuacion(id: 'a${a++}', expedienteId: exp, fecha: dia(d, 12), origen: 'cej', clave: 'demo-$a',
+                texto: 'CEJ · $acto${res == null ? '' : ' · Res. $res'} — $sumilla')
+            .toMap());
+    String enNumeros(DateTime f) => '${'${f.day}'.padLeft(2, '0')}/${'${f.month}'.padLeft(2, '0')}/${f.year}';
     act('e1', -95, 'Apertura del expediente y contrato de locación de servicios firmado.', rosa);
     act('e1', -70, 'Presentada la demanda por mesa de partes electrónica.', rosa, cliente: true);
     act('e1', -12, 'Notificada la contestación con excepciones. Plazo de 5 días para absolver.', milagros);
     act('e2', -60, 'Acta de conciliación sin acuerdo en el MTPE.', carlos, cliente: true);
-    act('e2', -31, 'Admitida la demanda. Se cita a audiencia de conciliación.', carlos, cliente: true);
+    cej('e2', -40, 'ESCRITO', 'DEMANDANTE: INTERPONE DEMANDA DE PAGO DE BENEFICIOS SOCIALES');
+    cej('e2', -31, 'AUTO ADMISORIO',
+        'ADMITIR A TRÁMITE LA DEMANDA EN LA VÍA DEL PROCESO ORDINARIO LABORAL; CÍTESE A LAS PARTES A AUDIENCIA DE '
+        'CONCILIACIÓN PARA EL DÍA ${enNumeros(laborable(1))} A LAS 09:45 HORAS EN LA SALA DE AUDIENCIAS 3',
+        res: 'UNO');
+    cej('e2', -5, 'DECRETO',
+        'CUMPLA LA PARTE DEMANDANTE CON PRECISAR EL PERÍODO LABORADO EN EL PLAZO DE CINCO DÍAS, BAJO APERCIBIMIENTO '
+        'DE RESOLVERSE CON LO ACTUADO',
+        res: 'DOS');
     act('e2', -3, 'Remitidas boletas de pago y liquidación al juzgado.', milagros);
     act('e3', -39, 'Primera entrevista. Partida de nacimiento y gastos recibidos.', rosa);
     act('e3', -8, 'Resolución N° 1: se admite a trámite la demanda.', rosa, cliente: true);

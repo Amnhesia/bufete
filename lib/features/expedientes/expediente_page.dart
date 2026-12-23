@@ -12,6 +12,7 @@ import '../calendario/plazo_form.dart';
 import '../calendario/plazo_tile.dart';
 import '../cej/actualizar_cej.dart';
 import '../horas/horas_form.dart';
+import 'analisis_panel.dart';
 import 'archivos_tab.dart';
 import 'cej_panel.dart';
 import 'enlace_cliente.dart';
@@ -168,7 +169,7 @@ class _Ficha extends ConsumerWidget {
           return ListenableBuilder(
             listenable: tabs,
             builder: (_, _) => switch (tabs.index) {
-              0 => _Resumen(e),
+              0 => _Resumen(e, verActuaciones: () => tabs.animateTo(2)),
               1 => _Plazos(e),
               2 => _Actuaciones(e),
               3 => ArchivosExpediente(e),
@@ -183,9 +184,10 @@ class _Ficha extends ConsumerWidget {
 }
 
 class _Resumen extends ConsumerWidget {
-  const _Resumen(this.e);
+  const _Resumen(this.e, {required this.verActuaciones});
 
   final Expediente e;
+  final VoidCallback verActuaciones;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -274,15 +276,16 @@ class _Resumen extends ConsumerWidget {
             ]),
     );
 
+    final analisis = ResumenAnalisis(e, onVer: verActuaciones);
     if (!ancho) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        proximos, const SizedBox(height: 20), datos, const SizedBox(height: 20), lateral,
+        analisis, proximos, const SizedBox(height: 20), datos, const SizedBox(height: 20), lateral,
       ]);
     }
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Expanded(
         flex: 3,
-        child: Column(children: [proximos, const SizedBox(height: 20), datos]),
+        child: Column(children: [analisis, proximos, const SizedBox(height: 20), datos]),
       ),
       const SizedBox(width: 20),
       Expanded(flex: 2, child: lateral),
@@ -341,6 +344,10 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
   bool _guardando = false;
   bool _visible = false;
 
+  /// Un proceso largo trae cientos de actuados: se enseñan por tandas.
+  static const _tanda = 40;
+  int _cuantos = _tanda;
+
   @override
   void dispose() {
     _texto.dispose();
@@ -351,13 +358,13 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
     final texto = _texto.text.trim();
     if (texto.isEmpty) return;
     setState(() => _guardando = true);
-    final repo = ref.read(repoProvider);
-    final ok = await intentar(context, () => repo.guardarActuacion(Actuacion(
+    final autor = ref.read(usuarioProvider)?.id;
+    final ok = await cambiarConAgenda(context, widget.e.id, (repo) => repo.guardarActuacion(Actuacion(
           id: repo.nuevoId(),
           expedienteId: widget.e.id,
           fecha: DateTime.now(),
           texto: texto,
-          autorId: ref.read(usuarioProvider)?.id,
+          autorId: autor,
           visibleCliente: _visible,
         )));
     if (!mounted) return;
@@ -365,8 +372,6 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
     if (ok) {
       _texto.clear();
       setState(() => _visible = false);
-      ref.invalidate(actuacionesProvider(widget.e.id));
-      ref.invalidate(actividadProvider);
     }
   }
 
@@ -378,12 +383,10 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
   @override
   Widget build(BuildContext context) {
     final numero = NumeroCej.leer(widget.e.autos);
-    final historial = _historial(context);
-    if (numero == null) return historial;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      PanelCej(widget.e, numero),
-      const SizedBox(height: 20),
-      historial,
+      if (widget.e.activo) ...[PanelAnalisis(widget.e), const SizedBox(height: 20)],
+      if (numero != null) ...[PanelCej(widget.e, numero), const SizedBox(height: 20)],
+      _historial(context),
     ]);
   }
 
@@ -418,7 +421,7 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
         Asincrono(ref.watch(actuacionesProvider(widget.e.id)), builder: (List<Actuacion> lista) {
           if (lista.isEmpty) return const Vacio('Sin actuaciones todavía.');
           return Column(children: [
-            for (final (i, a) in lista.indexed)
+            for (final (i, a) in lista.take(_cuantos).indexed)
               IntrinsicHeight(
                 child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   SizedBox(
@@ -452,6 +455,7 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
                           if (a.delCej) Etiqueta('CEJ', color: t.tenue),
                           if (a.visibleCliente) Etiqueta('Lo ve el cliente', color: t.ok),
                         ]),
+                        LineaLectura(widget.e, a),
                       ]),
                     ),
                   ),
@@ -476,6 +480,11 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
                     icon: const Icon(Icons.close),
                   ),
                 ]),
+              ),
+            if (lista.length > _cuantos)
+              TextButton(
+                onPressed: () => setState(() => _cuantos += _tanda),
+                child: Text('Ver anteriores (quedan ${lista.length - _cuantos})'),
               ),
           ]);
         }),

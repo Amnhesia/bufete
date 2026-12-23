@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../core/analisis/analisis.dart' show nombrePosicion;
+import '../../core/analisis/vias.dart';
 import '../../core/xlsx.dart';
 import '../../data/modelos.dart';
 import '../../data/repositorio.dart';
@@ -67,14 +69,17 @@ Uint8List copiaExcel(DatosCopia d, {DateTime? fecha}) {
   final hojas = [
     HojaXlsx('Expedientes', [
       col('Referencia'), col('Asunto'), col('Cliente'), col('Materia'), col('Estado'), col('N° de expediente'),
-      col('Juzgado o entidad'), col('Especialista'), col('Proceso'), col('Parte contraria'), col('Responsable'),
+      col('Juzgado o entidad'), col('Especialista'), col('Proceso'), col('El cliente es'), col('Parte contraria'),
+      col('Responsable'),
       col('Apertura', fechaC), col('Honorarios', FormatoCelda.moneda), col('Revisión CEJ', fechaC),
       col('Estado en el CEJ'), col('Notas', largo, 50),
     ], [
       for (final e in d.expedientes)
         [
           e.referencia, e.titulo, clientes[e.clienteId]?.nombre, e.materia, e.estado.etiqueta, e.autos, e.organo,
-          e.especialista, e.procedimiento, e.contraparte, usuario(e.responsableId), e.apertura, e.honorarios,
+          e.especialista, e.procedimiento,
+          e.posicion == null ? null : nombrePosicion(detectarVia(e, const []).via, e.posicion!), e.contraparte,
+          usuario(e.responsableId), e.apertura, e.honorarios,
           e.cejRevisado?.toLocal(), e.cejEstado, e.notas,
         ],
     ]),
@@ -103,10 +108,13 @@ Uint8List copiaExcel(DatosCopia d, {DateTime? fecha}) {
     ]),
     HojaXlsx('Actuaciones', [
       col('Fecha', fechaHora), col('Expediente'), col('Actuación', largo, 80), col('Autor'), col('Origen'),
-      col('Visible para el cliente'),
+      col('Notificado', fechaC), col('Visible para el cliente'),
     ], [
       for (final a in d.actuaciones)
-        [a.fecha, exp(a.expedienteId), a.texto, usuario(a.autorId), a.delCej ? 'CEJ' : 'Manual', a.visibleCliente],
+        [
+          a.fecha, exp(a.expedienteId), a.texto, usuario(a.autorId), a.delCej ? 'CEJ' : 'Manual', a.notificado,
+          a.visibleCliente,
+        ],
     ]),
     HojaXlsx('Horas', [
       col('Fecha', fechaC), col('Expediente'), col('Concepto', largo, 50), col('Minutos', FormatoCelda.entero),

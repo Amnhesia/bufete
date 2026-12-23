@@ -6,9 +6,11 @@ import '../../core/complemento.dart';
 import '../../core/tema.dart';
 import '../../data/actualizador_cej.dart';
 import '../../data/modelos.dart';
+import '../../data/novedades.dart';
 import '../../data/providers.dart';
 import '../../data/puente_cej.dart';
 import '../../widgets/comunes.dart';
+import '../expedientes/analisis_panel.dart';
 import '../expedientes/cej_panel.dart';
 import 'complemento.dart';
 import 'identidad_cej.dart';
@@ -384,6 +386,7 @@ class _Cambios extends ConsumerWidget {
               ],
             ),
           ),
+        if (c.nuevos.isNotEmpty) _Lectura(c),
         const SizedBox(height: 6),
         for (final m in c.nuevos.take(30)) FilaMovimientoCej(m, nuevo: true, expedienteId: e.id),
         if (c.nuevos.length > 30)
@@ -399,6 +402,51 @@ class _Cambios extends ConsumerWidget {
             child: Text('Sin archivo · $f', style: TextStyle(color: t.aviso, fontSize: 13)),
           ),
       ],
+    );
+  }
+}
+
+/// Qué significa lo nuevo, qué toca hacer y qué se marcó en la agenda.
+class _Lectura extends ConsumerWidget {
+  const _Lectura(this.c);
+
+  final CambiosCej c;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Tonos.of(context);
+    final e = ref.watch(expedientesPorIdProvider)[c.expediente.id];
+    final a = ref.watch(analisisProvider(c.expediente.id));
+    final ultimo = a?.ultimo;
+    if (e == null || a == null || ultimo == null || !e.activo) return const SizedBox.shrink();
+    final agenda = resumenAgenda(c.novedades.agenda);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        border: Border.all(color: t.linea),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('${ultimo.titular} · ${a.etapa.etiqueta}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(ultimo.explicacion, style: const TextStyle(fontSize: 13.5)),
+          PasosBreves(e.id),
+          if (a.posicion == null || a.posicionDeducida != null) ...[
+            const SizedBox(height: 12),
+            PreguntaPosicion(e, a),
+          ],
+          if (agenda != null || c.novedades.error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              c.novedades.error ?? '$agenda.',
+              style: TextStyle(fontSize: 13, color: c.novedades.error == null ? t.ok : t.alerta),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

@@ -3,9 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/analisis/analisis.dart';
+import '../../core/analisis/vias.dart' show detectarVia;
 import '../../core/cej.dart';
 import '../../core/plantillas.dart';
 import '../../data/modelos.dart';
+import '../../data/novedades.dart';
 import '../../data/providers.dart';
 import '../../widgets/campo_fecha.dart';
 import '../../widgets/comunes.dart';
@@ -64,6 +67,7 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
   late String _materia = e?.materia ?? materias.first;
   late String? _responsable = e?.responsableId ?? ref.read(usuarioProvider)?.id;
   late EstadoExpediente _estado = e?.estado ?? EstadoExpediente.abierto;
+  late Posicion? _posicion = e?.posicion;
   late DateTime _apertura = e?.apertura ?? DateTime.now();
   bool _guardando = false;
 
@@ -88,16 +92,35 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
     super.dispose();
   }
 
+  /// El proceso, según lo escrito hasta ahora: cada parte se llama distinto
+  /// en cada uno.
+  Via _via() => detectarVia(
+        Expediente(
+          id: '',
+          referencia: '',
+          clienteId: '',
+          titulo: _titulo.text,
+          materia: _materia,
+          apertura: _apertura,
+          autos: _autos.text,
+          organo: _organo.text,
+          procedimiento: _procedimiento.text,
+        ),
+        const [],
+      ).via;
+
   Future<void> _guardar() async {
     if (!_form.currentState!.validate()) return;
     setState(() => _guardando = true);
     final repo = ref.read(repoProvider);
+    final autor = ref.read(usuarioProvider)?.id;
     Expediente? guardado;
+    String? agenda;
     // Lo que se sabe del CEJ se conserva mientras el número sea el mismo.
     final previo = '${NumeroCej.leer(e?.autos)}' == '${NumeroCej.leer(_autos.text)}' ? e : null;
     final parte = _cejParte.text.trim().toUpperCase();
     final ok = await intentar(context, () async {
-      guardado = await repo.guardarExpediente(Expediente(
+      final nuevo = Expediente(
         id: e?.id ?? repo.nuevoId(),
         referencia: _referencia.text.trim(),
         titulo: _titulo.text.trim(),
@@ -116,12 +139,22 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
         cejRevisado: previo?.cejRevisado,
         cejEstado: previo?.cejEstado,
         cejParte: parte.isEmpty ? null : parte,
-      ));
+        posicion: _posicion,
+      );
+      if (e == null) {
+        guardado = await repo.guardarExpediente(nuevo);
+        return;
+      }
+      // La parte y el proceso deciden qué plazos son del cliente.
+      final n = await conAgenda(repo, nuevo.id, autorId: autor, () async => guardado = await repo.guardarExpediente(nuevo));
+      agenda = resumenAgenda(n.agenda);
     });
     if (!mounted) return;
     setState(() => _guardando = false);
     if (ok) {
       ref.invalidate(expedientesProvider);
+      ref.invalidate(plazosProvider);
+      if (agenda != null) aviso(context, agenda!);
       Navigator.pop(context, guardado);
     }
   }
@@ -205,9 +238,27 @@ class _ExpedienteFormState extends ConsumerState<_ExpedienteForm> {
               ],
             ),
             const SizedBox(height: 14),
-            TextFormField(
-                controller: _contraparte,
-                decoration: const InputDecoration(labelText: 'Parte contraria')),
+            Rejilla(children: [
+              ListenableBuilder(
+                listenable: Listenable.merge([_procedimiento, _titulo, _autos, _organo]),
+                builder: (context, _) {
+                  final via = _via();
+                  return DropdownButtonFormField<Posicion?>(
+                    initialValue: _posicion,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'El cliente es'),
+                    items: [
+                      const DropdownMenuItem(child: Text('Sin indicar')),
+                      for (final p in Posicion.values) DropdownMenuItem(value: p, child: Text(nombrePosicion(via, p))),
+                    ],
+                    onChanged: (v) => setState(() => _posicion = v),
+                  );
+                },
+              ),
+              TextFormField(
+                  controller: _contraparte,
+                  decoration: const InputDecoration(labelText: 'Parte contraria')),
+            ]),
             const SizedBox(height: 22),
             Rejilla(children: [
               TextFormField(
