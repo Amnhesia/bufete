@@ -6,16 +6,20 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/documento.dart';
 import '../../../core/membrete_docx.dart';
 import 'medidas.dart';
+import 'regla.dart';
 
 /// Hoja de papel con el membrete dibujado: cabecera, pie, imágenes de fondo
 /// y marca de agua. El contenido ([child]) ocupa el área entre márgenes y la
 /// hoja crece con él; cada salto de página aproximado se marca con una línea.
 class Hoja extends StatefulWidget {
-  const Hoja({super.key, required this.hoja, required this.escala, required this.child});
+  const Hoja({super.key, required this.hoja, required this.escala, required this.child, this.guia});
 
   final HojaDocx hoja;
   final double escala;
   final Widget child;
+
+  /// Margen que se mueve en la regla: se marca con una línea.
+  final ValueNotifier<GuiaMargen?>? guia;
 
   @override
   State<Hoja> createState() => _HojaState();
@@ -81,6 +85,15 @@ class _HojaState extends State<Hoja> {
           ),
         ),
         for (final f in sueltas.where((f) => !f.detras)) _flotante(f, e),
+        if (widget.guia case final guia?)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ValueListenableBuilder(
+                valueListenable: guia,
+                builder: (_, g, _) => g == null ? const SizedBox() : _LineaGuia(g, e),
+              ),
+            ),
+          ),
       ]),
     );
   }
@@ -118,6 +131,27 @@ class _HojaState extends State<Hoja> {
         ),
       ),
     );
+  }
+}
+
+class _LineaGuia extends StatelessWidget {
+  const _LineaGuia(this.guia, this.escala);
+
+  final GuiaMargen guia;
+  final double escala;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = guia.puntos * escala;
+    final linea = ColoredBox(color: Theme.of(context).colorScheme.primary);
+    return Stack(children: [
+      switch (guia.borde) {
+        Borde.izquierdo => Positioned(left: d, top: 0, bottom: 0, width: 1, child: linea),
+        Borde.derecho => Positioned(right: d, top: 0, bottom: 0, width: 1, child: linea),
+        Borde.superior => Positioned(top: d, left: 0, right: 0, height: 1, child: linea),
+        Borde.inferior => Positioned(bottom: d, left: 0, right: 0, height: 1, child: linea),
+      },
+    ]);
   }
 }
 

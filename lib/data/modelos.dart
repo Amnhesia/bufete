@@ -1,3 +1,5 @@
+import '../core/margenes.dart';
+
 DateTime _fecha(Object? v) => v is DateTime ? v : DateTime.parse(v as String).toLocal();
 DateTime? _fechaOpt(Object? v) => v == null ? null : _fecha(v);
 String? _texto(Object? v) => (v as String?)?.isEmpty ?? true ? null : v as String;
@@ -677,6 +679,7 @@ class Escrito {
     this.datos = const {},
     this.delta,
     this.membreteId,
+    this.margenes,
     this.autorId,
   });
 
@@ -689,6 +692,9 @@ class Escrito {
   /// Documento con formato (operaciones Delta del editor).
   final List<dynamic>? delta;
   final String? membreteId;
+
+  /// Null: los del membrete o los de defecto.
+  final Margenes? margenes;
   final DateTime creado;
   final String? expedienteId;
   final String? plantillaId;
@@ -705,6 +711,7 @@ class Escrito {
         datos: (m['datos'] as Map?)?.map((k, v) => MapEntry('$k', '$v')) ?? const {},
         delta: m['delta'] as List<dynamic>?,
         membreteId: m['membrete_id'] as String?,
+        margenes: Margenes.desde(m['margenes']),
         autorId: m['autor_id'] as String?,
       );
 
@@ -717,6 +724,7 @@ class Escrito {
         'datos': datos,
         'delta': delta,
         'membrete_id': membreteId,
+        'margenes': margenes?.toMap(),
         'autor_id': autorId,
       };
 }

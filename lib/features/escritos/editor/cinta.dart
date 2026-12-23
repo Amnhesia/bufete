@@ -29,6 +29,9 @@ class Cinta extends StatelessWidget {
     this.onBuscar,
     this.onFecha,
     this.onFirma,
+    this.margenes = const {},
+    this.regla = false,
+    this.onRegla,
   });
 
   final QuillController controller;
@@ -39,6 +42,13 @@ class Cinta extends StatelessWidget {
   final VoidCallback? onBuscar;
   final VoidCallback? onFecha;
   final VoidCallback? onFirma;
+
+  /// Opciones del menú de márgenes.
+  final Map<String, VoidCallback> margenes;
+
+  /// La regla está a la vista.
+  final bool regla;
+  final VoidCallback? onRegla;
 
   void _hacer(VoidCallback accion) {
     accion();
@@ -219,6 +229,11 @@ class Cinta extends StatelessWidget {
                         () => _poner(Attribute.justifyAlignment), activo: alin == 'justify'),
                   ],
                 ]),
+                if (margenes.isNotEmpty)
+                  _Grupo('Página', [
+                    [_Menu(icono: Icons.crop_portrait, tooltip: 'Márgenes', opciones: margenes)],
+                    [_Boton(Icons.straighten, regla ? 'Ocultar la regla' : 'Mostrar la regla', onRegla, activo: regla)],
+                  ]),
                 _Grupo('Insertar', [
                   [
                     _Boton(Icons.event_outlined, 'Fecha de hoy', onFecha == null ? null : () => _hacer(onFecha!)),

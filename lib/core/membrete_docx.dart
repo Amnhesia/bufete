@@ -7,35 +7,18 @@
 library;
 
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
 import 'documento.dart';
+import 'margenes.dart';
+
+export 'margenes.dart';
 
 const _emuPorPunto = 12700;
-
-class Margenes {
-  const Margenes({
-    this.superior = 70.9,
-    this.inferior = 70.9,
-    this.izquierdo = 85,
-    this.derecho = 70.9,
-    this.cabecera = 35.4,
-    this.pie = 35.4,
-  });
-
-  /// En puntos. Por defecto: 2,5 cm y 3 cm a la izquierda para el anillado.
-  final double superior;
-  final double inferior;
-  final double izquierdo;
-  final double derecho;
-
-  /// Distancia del borde a la cabecera y al pie.
-  final double cabecera;
-  final double pie;
-}
 
 /// Trozo de texto de la cabecera o el pie.
 class TextoHoja {
@@ -71,6 +54,22 @@ class ParrafoHoja {
   final Alineacion alineacion;
   final LineaHoja? arriba;
   final LineaHoja? abajo;
+
+  double altoAproximado(double ancho) {
+    var letra = 0.0, imagen = 0.0, largo = 0.0;
+    for (final p in piezas) {
+      if (p is ImagenHoja) {
+        imagen = math.max(imagen, p.alto);
+        largo += p.ancho;
+      } else if (p is TextoHoja) {
+        final t = p.tamano ?? 10;
+        letra = math.max(letra, t);
+        largo += p.texto.length * t * .5;
+      }
+    }
+    final lineas = ancho <= 0 ? 1 : math.max(1, (largo / ancho).ceil());
+    return math.max(imagen, letra * 1.2 * lineas) + (arriba == null ? 0 : 4) + (abajo == null ? 0 : 4);
+  }
 
   bool get vacio => piezas.every((p) => p is TextoHoja && p.texto.trim().isEmpty) && arriba == null && abajo == null;
 }
@@ -108,6 +107,7 @@ class HojaDocx {
     this.flotantes = const [],
     this.marca,
     this.omitidos = 0,
+    this.releer,
   });
 
   /// A4 sin membrete.
@@ -123,6 +123,51 @@ class HojaDocx {
 
   /// Elementos que no se pueden dibujar en la vista previa (EMF, formas…).
   final int omitidos;
+
+  /// Vuelve a leer el membrete con otros márgenes: hay imágenes colocadas
+  /// respecto a ellos.
+  final HojaDocx Function(Margenes)? releer;
+
+  /// La misma hoja con los márgenes del escrito, si tiene los suyos.
+  HojaDocx conMargenes(Margenes? otros) {
+    if (otros == null) return this;
+    final m = otros.conCabeceraDe(margenes);
+    if (flotantes.isNotEmpty && releer != null) return releer!(m);
+    return HojaDocx(
+      ancho: ancho,
+      alto: alto,
+      margenes: m,
+      cabecera: cabecera,
+      pie: pie,
+      flotantes: flotantes,
+      marca: marca,
+      omitidos: omitidos,
+      releer: releer,
+    );
+  }
+
+  /// Hasta dónde se puede llevar cada margen: medio centímetro del borde, sin
+  /// tapar la cabecera ni el pie, y con sitio para escribir.
+  (double, double) limites(Borde b, {Margenes? actuales}) {
+    final m = actuales ?? margenes;
+    final minimo = switch (b) {
+      Borde.superior => _bajo(cabecera, margenes.cabecera, margenes.superior),
+      Borde.inferior => _bajo(pie, margenes.pie, margenes.inferior),
+      _ => _minimo,
+    };
+    final maximo = (b.horizontal ? ancho : alto) - m.de(b.opuesto) - 5 * puntosPorCm;
+    return (minimo, math.max(minimo, maximo));
+  }
+
+  static const _minimo = .5 * puntosPorCm;
+
+  /// Borde de la cabecera o el pie que da al texto. El original manda si ya
+  /// estaba más cerca.
+  double _bajo(List<ParrafoHoja> parrafos, double distancia, double original) {
+    if (parrafos.isEmpty) return _minimo;
+    final alto = parrafos.fold(0.0, (suma, p) => suma + p.altoAproximado(anchoUtil));
+    return math.max(_minimo, math.min(original, distancia + alto));
+  }
 
   double get anchoUtil => ancho - margenes.izquierdo - margenes.derecho;
   double get altoUtil => alto - margenes.superior - margenes.inferior;
@@ -199,7 +244,8 @@ String _resolver(String base, String destino) {
   return partes.join('/');
 }
 
-HojaDocx leerMembrete(Uint8List bytes) {
+/// Con [margenes], como si el Word tuviera esos en lugar de los suyos.
+HojaDocx leerMembrete(Uint8List bytes, {Margenes? margenes}) {
   final zip = abrirDocx(bytes);
   final doc = _xml(zip, 'word/document.xml');
   final cuerpo = doc.rootElement.findElements('body', namespaceUri: _w).firstOrNull;
@@ -226,6 +272,7 @@ HojaDocx leerMembrete(Uint8List bytes) {
         pie: _twip(_attr(mg, 'footer'), m.pie),
       );
     }
+    if (margenes != null) m = margenes.conCabeceraDe(m);
     String? ref(String tipo) {
       final refs = _hijos(sect, '${tipo}Reference').toList();
       final defecto = refs.where((e) => _attr(e, 'type') == 'default').firstOrNull ?? refs.firstOrNull;
@@ -252,6 +299,7 @@ HojaDocx leerMembrete(Uint8List bytes) {
     flotantes: lector.flotantes,
     marca: lector.marca,
     omitidos: lector.omitidos,
+    releer: (m) => leerMembrete(bytes, margenes: m),
   );
 }
 

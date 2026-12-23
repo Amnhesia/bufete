@@ -114,10 +114,16 @@ const _nsDocumento = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingm
     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 
 /// Genera el Word. Con [membrete] (bytes del .docx en blanco) conserva su
-/// cabecera, pie y marca de agua.
-Uint8List generarDocx(List<Parrafo> parrafos, {Uint8List? membrete, FormatoDocx formato = const FormatoDocx()}) {
+/// cabecera, pie y marca de agua. Con [margenes] usa esos en lugar de los del
+/// membrete o los de defecto.
+Uint8List generarDocx(
+  List<Parrafo> parrafos, {
+  Uint8List? membrete,
+  FormatoDocx formato = const FormatoDocx(),
+  Margenes? margenes,
+}) {
   final cuerpo = cuerpoDocx(parrafos, formato);
-  if (membrete != null) return _sobreMembrete(membrete, cuerpo);
+  if (membrete != null) return _sobreMembrete(membrete, cuerpo, margenes);
 
   final zip = Archive()
     ..add(ArchiveFile.string('[Content_Types].xml', _tipos))
@@ -129,12 +135,49 @@ Uint8List generarDocx(List<Parrafo> parrafos, {Uint8List? membrete, FormatoDocx 
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<w:document $_nsDocumento><w:body>$cuerpo'
             '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
-            '<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1701" w:header="709" w:footer="709" w:gutter="0"/>'
+            '${_pgMar(margenes ?? const Margenes())}'
             '</w:sectPr></w:body></w:document>'));
   return ZipEncoder().encodeBytes(zip);
 }
 
-Uint8List _sobreMembrete(Uint8List membrete, String cuerpo) {
+int _twips(double puntos) => (puntos * 20).round();
+
+Map<String, String> _bordes(Margenes m) => {
+  'top': '${_twips(m.superior)}',
+  'right': '${_twips(m.derecho)}',
+  'bottom': '${_twips(m.inferior)}',
+  'left': '${_twips(m.izquierdo)}',
+};
+
+String _pgMar(Margenes m) =>
+    '<w:pgMar ${_bordes(m).entries.map((e) => 'w:${e.key}="${e.value}"').join(' ')} '
+    'w:header="${_twips(m.cabecera)}" w:footer="${_twips(m.pie)}" w:gutter="0"/>';
+
+/// Cambia los cuatro bordes en la sección del membrete. Lo demás (distancia de
+/// la cabecera y el pie, encuadernación) se queda como estaba.
+String _conMargenes(String seccion, Margenes m) {
+  final actual = RegExp(r'<w:pgMar\b[^>]*?/?>').firstMatch(seccion)?.group(0);
+  if (actual != null) {
+    var nuevo = actual;
+    _bordes(m).forEach((lado, valor) {
+      final attr = RegExp('w:$lado="[^"]*"');
+      nuevo = attr.hasMatch(nuevo)
+          ? nuevo.replaceFirst(attr, 'w:$lado="$valor"')
+          : nuevo.replaceFirst('<w:pgMar', '<w:pgMar w:$lado="$valor"');
+    });
+    return seccion.replaceFirst(actual, nuevo);
+  }
+  // Sin márgenes propios: van detrás del tamaño de página, que es su sitio.
+  final tamano = RegExp(r'<w:pgSz\b[^>]*?/>').firstMatch(seccion);
+  if (tamano != null) return seccion.replaceRange(tamano.end, tamano.end, _pgMar(m));
+  final abre = RegExp(r'<w:sectPr\b[^>]*?(/?)>').firstMatch(seccion);
+  if (abre == null || abre.group(1) == '/') return '<w:sectPr>${_pgMar(m)}</w:sectPr>';
+  final referencias = RegExp(r'<w:(?:header|footer)Reference\b[^>]*?/>').allMatches(seccion).lastOrNull;
+  final donde = referencias?.end ?? abre.end;
+  return seccion.replaceRange(donde, donde, _pgMar(m));
+}
+
+Uint8List _sobreMembrete(Uint8List membrete, String cuerpo, Margenes? margenes) {
   final zip = abrirDocx(membrete);
   final xml = utf8.decode(zip.find('word/document.xml')!.content, allowMalformed: true);
   final inicio = RegExp(r'<w:body(\s[^>]*)?>').firstMatch(xml);
@@ -143,7 +186,8 @@ Uint8List _sobreMembrete(Uint8List membrete, String cuerpo) {
   final interior = xml.substring(inicio.end, fin);
   // El último sectPr del cuerpo define página, márgenes, cabecera y pie.
   final sect = RegExp(r'<w:sectPr[\s>][\s\S]*?</w:sectPr>|<w:sectPr\s*/>').allMatches(interior).lastOrNull;
-  final seccion = sect == null ? '' : interior.substring(sect.start, sect.end);
+  var seccion = sect == null ? '' : interior.substring(sect.start, sect.end);
+  if (margenes != null) seccion = _conMargenes(seccion, margenes);
   final nuevo = '${xml.substring(0, inicio.end)}$cuerpo$seccion${xml.substring(fin)}';
   zip.add(ArchiveFile.string('word/document.xml', nuevo));
   return ZipEncoder().encodeBytes(zip);

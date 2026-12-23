@@ -73,6 +73,32 @@ pw.TextAlign _alinear(Alineacion a) => switch (a) {
       Alineacion.justificado => pw.TextAlign.justify,
     };
 
+/// Punto de una lista. Si no cabe en la página sigue en la siguiente, con la
+/// viñeta solo en el primer trozo.
+class _Punto extends pw.Padding {
+  _Punto({required this.vineta, required double sangria, required pw.RichText child})
+      : super(padding: pw.EdgeInsets.only(left: sangria + _ancho), child: child);
+
+  static const _ancho = 18.0;
+  final pw.Text vineta;
+
+  @override
+  void paint(pw.Context context) {
+    super.paint(context);
+    final trozo = saveContext();
+    if (trozo is pw.RichTextContext && trozo.spanStart > 0) return;
+    vineta.layout(context, const pw.BoxConstraints());
+    final alto = vineta.box!.height;
+    vineta.box = PdfRect(
+      box!.left + (padding as pw.EdgeInsets).left - _ancho,
+      box!.top - alto,
+      vineta.box!.width,
+      alto,
+    );
+    vineta.paint(context);
+  }
+}
+
 List<pw.Widget> _cuerpo(List<Parrafo> parrafos, FormatoDocx f) {
   final bloques = <pw.Widget>[];
   final contadores = <int, int>{};
@@ -87,6 +113,8 @@ List<pw.Widget> _cuerpo(List<Parrafo> parrafos, FormatoDocx f) {
     final base = _estilo(const Estilo(), f, interlineado: p.interlineado);
     final texto = pw.RichText(
       textAlign: _alinear(p.alineacion),
+      // Un párrafo que no cabe sigue en la página siguiente.
+      overflow: pw.TextOverflow.span,
       text: pw.TextSpan(
         style: base,
         children: [
@@ -104,15 +132,13 @@ List<pw.Widget> _cuerpo(List<Parrafo> parrafos, FormatoDocx f) {
       } else {
         vineta = '•';
       }
-      bloques.add(pw.Padding(
-        padding: pw.EdgeInsets.only(left: sangria, bottom: f.espacioDespues),
-        child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-          pw.SizedBox(width: 18, child: pw.Text(vineta, style: base)),
-          pw.Expanded(child: texto),
-        ]),
-      ));
+      bloques
+        ..add(_Punto(vineta: pw.Text(vineta, style: base), sangria: sangria, child: texto))
+        ..add(pw.SizedBox(height: f.espacioDespues));
     } else if (sangria > 0) {
-      bloques.add(pw.Padding(padding: pw.EdgeInsets.only(left: sangria, bottom: f.espacioDespues), child: texto));
+      bloques
+        ..add(pw.Padding(padding: pw.EdgeInsets.only(left: sangria), child: texto))
+        ..add(pw.SizedBox(height: f.espacioDespues));
     } else if (p.alineacion == Alineacion.derecha || p.alineacion == Alineacion.centro) {
       // El texto solo se alinea dentro de su propio ancho: se le da el de la
       // línea completa. Son párrafos cortos (sumilla, firma), no hace falta partirlos.

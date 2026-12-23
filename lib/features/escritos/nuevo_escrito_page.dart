@@ -24,6 +24,8 @@ import 'contexto.dart';
 import 'editor/cinta.dart';
 import 'editor/estilos.dart';
 import 'editor/hoja.dart';
+import 'editor/margenes.dart';
+import 'editor/regla.dart';
 import 'membretes.dart';
 import 'pdf_escrito.dart' deferred as pdf;
 
@@ -31,6 +33,8 @@ typedef Resumen = ({int palabras, int faltan, bool hay});
 
 /// Interlineado de los escritos cuando el párrafo no indica otro.
 const _interlineado = 1.5;
+
+const _claveRegla = 'bufete.editor.regla';
 
 class NuevoEscritoPage extends ConsumerWidget {
   const NuevoEscritoPage({super.key, this.plantillaId, this.expedienteId, this.escritoId});
@@ -99,6 +103,15 @@ class _RedactorState extends ConsumerState<_Redactor> {
   late Plantilla? _plantilla = widget.plantillas.where((p) => p.id == widget.plantillaId).firstOrNull;
   late String? _expedienteId = widget.expedienteId;
   late String? _membreteId = widget.escrito != null ? widget.escrito!.membreteId : widget.ajustes.membreteId;
+
+  /// Márgenes propios del escrito; null, los del membrete o los de defecto.
+  late Margenes? _margenes = widget.escrito?.margenes;
+  late bool _regla = ref.read(prefsProvider).getBool(_claveRegla) ?? true;
+  final _guia = ValueNotifier<GuiaMargen?>(null);
+
+  /// Desplazamiento horizontal de la hoja: la regla de arriba la acompaña.
+  final _ejeX = ScrollController();
+  final _despX = ValueNotifier<double>(0);
   final _valores = <String, TextEditingController>{};
   final _focos = <String, FocusNode>{};
   final _llaves = <String, GlobalKey>{};
@@ -148,6 +161,9 @@ class _RedactorState extends ConsumerState<_Redactor> {
     _recalculo?.cancel();
     _resumen.dispose();
     _desplazamiento.dispose();
+    _ejeX.dispose();
+    _despX.dispose();
+    _guia.dispose();
     _doc.dispose();
     _focoEditor.dispose();
     super.dispose();
@@ -238,6 +254,12 @@ class _RedactorState extends ConsumerState<_Redactor> {
     setState(() {});
     aviso(context, hechos == 0 ? 'No quedaban datos por aplicar' : 'Datos aplicados ($hechos)');
   }
+
+  /// Cada membrete trae los márgenes para los que está hecho.
+  void _cambiarMembrete(String? id) => setState(() {
+        if (id != _membreteId) _margenes = null;
+        _membreteId = id;
+      });
 
   Future<void> _volverAPlantilla() async {
     if (!await confirmar(context, 'Volver a la plantilla',
@@ -345,6 +367,7 @@ class _RedactorState extends ConsumerState<_Redactor> {
         contenido: _texto,
         delta: _doc.document.toDelta().toJson(),
         membreteId: _membreteId,
+        margenes: _margenes,
         creado: widget.escrito?.creado ?? DateTime.now(),
         expedienteId: _expedienteId,
         plantillaId: _plantilla?.id,
@@ -358,6 +381,40 @@ class _RedactorState extends ConsumerState<_Redactor> {
     if (ok) ref.invalidate(escritosProvider);
   }
 
+  (HojaDocx, Margenes?, HojaDocx)? _ajustada;
+
+  /// La hoja del membrete con los márgenes del escrito. Se recuerda la última:
+  /// con imágenes ancladas hay que volver a leer el Word.
+  HojaDocx _conMargenes(HojaDocx base) {
+    if (_ajustada case (final b, final m, final hecha)? when identical(b, base) && m == _margenes) return hecha;
+    final hecha = base.conMargenes(_margenes);
+    _ajustada = (base, _margenes, hecha);
+    return hecha;
+  }
+
+  /// Opciones del menú «Márgenes» de la cinta.
+  Map<String, VoidCallback> _menuMargenes(HojaDocx base, HojaDocx hoja) {
+    void poner(Margenes? m) => setState(() => _margenes = m);
+    String marca(bool activa) => activa ? '✓ ' : '   ';
+    final actuales = hoja.margenes;
+    bool igual(Margenes m) => Borde.values.every((b) => (m.de(b) - actuales.de(b)).abs() < .5);
+    final fijos = {for (final e in margenesPredefinidos.entries) e.key: ajustarMargenes(base, e.value)};
+    final sinCambios = _margenes == null || igual(base.margenes);
+    return {
+      if (_membreteId != null) '${marca(sinCambios)}Los del membrete': () => poner(null),
+      for (final MapEntry(key: nombre, value: m) in fijos.entries)
+        '${marca(igual(m) && (_membreteId == null || !sinCambios))}$nombre: sup. ${numeroCm(m.superior)}, inf. ${numeroCm(m.inferior)}, '
+                'izq. ${numeroCm(m.izquierdo)}, der. ${numeroCm(m.derecho)} cm':
+            () => poner(_membreteId == null && nombre == 'Normal' ? null : m),
+      '   Personalizados…': () => _margenesExactos(base, hoja),
+    };
+  }
+
+  Future<void> _margenesExactos(HojaDocx base, HojaDocx hoja) async {
+    final m = await pedirMargenes(context, base, hoja.margenes);
+    if (m != null && mounted) setState(() => _margenes = m);
+  }
+
   Future<Uint8List?> _bytesMembrete() async =>
       _membreteId == null ? null : ref.read(archivoMembreteProvider(_membreteId!).future);
 
@@ -365,7 +422,12 @@ class _RedactorState extends ConsumerState<_Redactor> {
     if (!await _seguirConPendientes('Descargar') || !mounted) return;
     setState(() => _ocupado = true);
     await intentar(context, () async {
-      final bytes = generarDocx(_parrafos, membrete: await _bytesMembrete(), formato: _formato);
+      final bytes = generarDocx(
+        _parrafos,
+        membrete: await _bytesMembrete(),
+        formato: _formato,
+        margenes: _margenes,
+      );
       descargar('$_nombreArchivo.docx', bytes,
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     });
@@ -377,7 +439,7 @@ class _RedactorState extends ConsumerState<_Redactor> {
     setState(() => _ocupado = true);
     await intentar(context, () async {
       await pdf.loadLibrary();
-      final hoja = await ref.read(hojaMembreteProvider(_membreteId).future);
+      final hoja = _conMargenes(await ref.read(hojaMembreteProvider(_membreteId).future));
       final bytes = await pdf.generarPdf(_parrafos, titulo: _titulo, hoja: hoja, formato: _formato);
       descargar('$_nombreArchivo.pdf', bytes, 'application/pdf');
     });
@@ -586,7 +648,7 @@ class _RedactorState extends ConsumerState<_Redactor> {
                   for (final m in membretes)
                     DropdownMenuItem(value: m.id, child: Text(m.nombre, overflow: TextOverflow.ellipsis)),
                 ],
-                onChanged: (id) => setState(() => _membreteId = id),
+                onChanged: _cambiarMembrete,
               ),
             ),
             const SizedBox(width: 8),
@@ -594,7 +656,7 @@ class _RedactorState extends ConsumerState<_Redactor> {
               tooltip: 'Subir Word con membrete',
               onPressed: () async {
                 final m = await subirMembrete(context, ref);
-                if (m != null && mounted) setState(() => _membreteId = m.id);
+                if (m != null && mounted) _cambiarMembrete(m.id);
               },
               icon: const Icon(Icons.upload_file, size: 20),
             ),
@@ -685,7 +747,8 @@ class _RedactorState extends ConsumerState<_Redactor> {
 
   Widget _editor(Tonos t, {required bool escritorio}) {
     final hojaAsync = ref.watch(hojaMembreteProvider(_membreteId));
-    final hoja = hojaAsync.value ?? HojaDocx.vacia;
+    final base = hojaAsync.value ?? HojaDocx.vacia;
+    final hoja = _conMargenes(base);
 
     final cinta = Cinta(
       controller: _doc,
@@ -696,7 +759,23 @@ class _RedactorState extends ConsumerState<_Redactor> {
       onBuscar: _buscar,
       onFecha: _insertarFecha,
       onFirma: _insertarFirma,
+      margenes: _menuMargenes(base, hoja),
+      regla: _regla,
+      onRegla: () {
+        setState(() => _regla = !_regla);
+        unawaited(ref.read(prefsProvider).setBool(_claveRegla, _regla));
+      },
     );
+
+    Widget regla(double escala, {bool vertical = false}) => Regla(
+          hoja: hoja,
+          escala: escala,
+          vertical: vertical,
+          guia: _guia,
+          limites: (b) => base.limites(b, actuales: hoja.margenes),
+          onCambio: (b, puntos) => setState(() => _margenes = hoja.margenes.con(b, puntos)),
+          onExacto: () => _margenesExactos(base, hoja),
+        );
 
     final papel = LayoutBuilder(builder: (context, c) {
       final ajuste = ((c.maxWidth - 48) / (hoja.ancho * pxPorPt)).clamp(.3, 1.0);
@@ -722,25 +801,70 @@ class _RedactorState extends ConsumerState<_Redactor> {
         ),
       );
       final contenido = Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 24),
-          child: Hoja(hoja: hoja, escala: escala, child: quill),
+        child: Stack(children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 24),
+            child: Hoja(hoja: hoja, escala: escala, guia: _guia, child: quill),
+          ),
+          if (_regla)
+            Positioned(left: 1, top: 24, bottom: 24, width: Regla.grosor, child: regla(escala, vertical: true)),
+        ]),
+      );
+      final ancho = (hoja.ancho * escala + 48).clamp(c.maxWidth, double.infinity);
+      final aLoAncho = NotificationListener<ScrollMetricsNotification>(
+        // Al cambiar el zoom la posición se corrige sin avisar al controlador.
+        onNotification: (n) {
+          if (n.metrics.axis == Axis.horizontal) _despX.value = n.metrics.pixels;
+          return false;
+        },
+        child: NotificationListener<ScrollUpdateNotification>(
+          onNotification: (n) {
+            if (n.metrics.axis == Axis.horizontal) _despX.value = n.metrics.pixels;
+            return false;
+          },
+          child: SingleChildScrollView(
+            controller: _ejeX,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(width: ancho, child: contenido),
+          ),
         ),
       );
-      return Container(
+      final lienzo = Container(
         color: t.papel,
-        child: escritorio
-            ? SingleChildScrollView(
-                child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(
-                  width: (hoja.ancho * escala + 48).clamp(c.maxWidth, double.infinity),
-                  child: contenido,
-                )),
-              )
-            : SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(
-                width: (hoja.ancho * escala + 48).clamp(c.maxWidth, double.infinity),
-                child: contenido,
-              )),
+        child: escritorio ? SingleChildScrollView(child: aLoAncho) : aLoAncho,
       );
+      if (!_regla) return lienzo;
+      return Stack(children: [
+        Padding(padding: const EdgeInsets.only(top: Regla.grosor + 1), child: lienzo),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: Regla.grosor + 1,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: t.papel,
+              border: Border(bottom: BorderSide(color: t.linea)),
+            ),
+            child: ClipRect(
+              clipper: const _SoloALosLados(),
+              child: ValueListenableBuilder(
+                valueListenable: _despX,
+                builder: (_, x, child) => Stack(clipBehavior: Clip.none, children: [
+                  Positioned(
+                    left: (ancho - hoja.ancho * escala) / 2 - x,
+                    top: 0,
+                    width: hoja.ancho * escala,
+                    height: Regla.grosor,
+                    child: child!,
+                  ),
+                ]),
+                child: regla(escala),
+              ),
+            ),
+          ),
+        ),
+      ]);
     });
 
     final estado = Container(
@@ -828,6 +952,18 @@ class _RedactorState extends ConsumerState<_Redactor> {
       estado,
     ]);
   }
+}
+
+/// Recorta lo que se sale por los lados, pero deja ver debajo la medida que
+/// acompaña al margen mientras se arrastra.
+class _SoloALosLados extends CustomClipper<Rect> {
+  const _SoloALosLados();
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(0, 0, size.width, size.height + 60);
+
+  @override
+  bool shouldReclip(_SoloALosLados oldClipper) => false;
 }
 
 class _CampoDato extends StatelessWidget {

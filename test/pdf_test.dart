@@ -25,4 +25,12 @@ Que, por medio del presente, ++dentro del plazo de ley++, cumplo con lo ordenado
     Directory('build/pruebas').createSync(recursive: true);
     File('build/pruebas/escrito.pdf').writeAsBytesSync(bytes);
   });
+
+  test('un párrafo más largo que la página continúa en la siguiente', () async {
+    final largo = 'Que, dentro del plazo de ley, cumplo con lo ordenado por su despacho. ' * 90;
+    final bytes = await generarPdf(desdeMarcado('$largo\n$largo\n- $largo'), titulo: 'Largo');
+    final paginas = RegExp(r'/Type\s*/Page\b(?!s)').allMatches(String.fromCharCodes(bytes)).length;
+    expect(paginas, inInclusiveRange(5, 9));
+    File('build/pruebas/largo.pdf').writeAsBytesSync(bytes);
+  });
 }
