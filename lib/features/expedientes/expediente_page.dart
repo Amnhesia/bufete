@@ -348,6 +348,7 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
   /// Un proceso largo trae cientos de actuados: se enseñan por tandas.
   static const _tanda = 40;
   int _cuantos = _tanda;
+  bool _soloConArchivo = false;
 
   @override
   void dispose() {
@@ -419,9 +420,20 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
           FilledButton(onPressed: _guardando ? null : _anadir, child: const Text('Anotar')),
         ]),
         const SizedBox(height: 18),
-        Asincrono(ref.watch(actuacionesProvider(widget.e.id)), builder: (List<Actuacion> lista) {
-          if (lista.isEmpty) return const Vacio('Sin actuaciones todavía.');
-          return Column(children: [
+        Asincrono(ref.watch(actuacionesProvider(widget.e.id)), builder: (List<Actuacion> todas) {
+          if (todas.isEmpty) return const Vacio('Sin actuaciones todavía.');
+          final archivos = ref.watch(archivosPorActuadoProvider(widget.e.id));
+          final conArchivo = [for (final a in todas) if (archivos?.containsKey(a.id) ?? false) a];
+          final filtrado = _soloConArchivo && conArchivo.isNotEmpty;
+          final lista = filtrado ? conArchivo : todas;
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (archivos != null)
+              ResumenArchivos(
+                actos: todas,
+                conArchivo: conArchivo.length,
+                filtrado: filtrado,
+                alFiltrar: (v) => setState(() => _soloConArchivo = v),
+              ),
             for (final (i, a) in lista.take(_cuantos).indexed)
               IntrinsicHeight(
                 child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -454,6 +466,8 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
                             style: TextStyle(fontSize: 12, color: t.tenue),
                           ),
                           if (a.delCej) Etiqueta('CEJ', color: t.tenue),
+                          if (a.documento == ArchivoEnCej.ninguno && !conArchivo.contains(a))
+                            Text('Sin archivo en el CEJ', style: TextStyle(fontSize: 12, color: t.tenue)),
                           if (a.visibleCliente) Etiqueta('Lo ve el cliente', color: t.ok),
                         ]),
                         LineaLectura(widget.e, a),

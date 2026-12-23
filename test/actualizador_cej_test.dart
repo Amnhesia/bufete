@@ -149,7 +149,35 @@ void main() {
     final tres = await acto('TRES'), uno = await acto('UNO');
     expect(archivo.actuacionId, tres.id, reason: 'el archivo queda en su actuado');
     expect([tres.documento, uno.documento], [ArchivoEnCej.traido, ArchivoEnCej.fallido]);
-    expect((await acto('ESCRITO')).documento, isNull, reason: 'el CEJ no ofrece archivo');
+    expect((await acto('ESCRITO')).documento, ArchivoEnCej.ninguno, reason: 'el CEJ no ofrece archivo');
+    expect(c.ofrecidos, 2);
+    expect([for (final (m, x) in c.traidos) (m.resolucion, x.id)], [('TRES', archivo.id)]);
+  });
+
+  test('consta qué actuados no tienen archivo, y se corrige si el CEJ lo publica después', () async {
+    // Pegados a mano: no se sabe.
+    await repo.registrarRevisionCej(exp('e1'), movimientos: leerTextoCej('$_uno\n$_escrito').movimientos);
+    expect([(await acto('UNO')).documento, (await acto('ESCRITO')).documento], [null, null]);
+
+    final sinNada = _detalle(_e1);
+    for (final m in sinNada['movimientos']! as List<Map<String, Object>>) {
+      m['documento'] = false;
+    }
+    final a = actualizar(['e1']);
+    canal.responder(sinNada);
+    await reposo();
+    expect(a.fase, FaseCej.terminado, reason: 'no hay nada que traer');
+    expect(a.resultados.single.ofrecidos, 0);
+    for (final x in ['UNO', 'TRES', 'ESCRITO']) {
+      expect((await acto(x)).documento, ArchivoEnCej.ninguno, reason: x);
+    }
+
+    actualizar(['e1']);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    expect(canal.enviados.last['indices'], [0, 2]);
+    expect((await acto('UNO')).documento, ArchivoEnCej.pendiente);
+    expect((await acto('ESCRITO')).documento, ArchivoEnCej.ninguno);
   });
 
   test('la segunda vez solo pide lo que falló', () async {

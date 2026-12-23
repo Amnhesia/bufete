@@ -435,8 +435,13 @@ class Plazo {
       });
 }
 
-/// El archivo que el CEJ ofrece en un actuado.
+/// El archivo que el CEJ ofrece en un actuado. Si no consta, no se sabe: el
+/// actuado se pegó a mano o aún no se ha vuelto a leer el CEJ.
 enum ArchivoEnCej {
+  /// El CEJ no tiene archivo de este actuado: pasa con los escritos y las
+  /// notas, que solo se anotan.
+  ninguno,
+
   /// Está en el CEJ y aún no se ha traído.
   pendiente,
 

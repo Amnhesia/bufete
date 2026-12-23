@@ -9,6 +9,80 @@ import '../../widgets/comunes.dart';
 import '../../widgets/visor.dart';
 import 'archivos_tab.dart';
 
+/// Abre un archivo en el visor.
+class BotonVerArchivo extends ConsumerWidget {
+  const BotonVerArchivo(this.archivo, {super.key});
+
+  final Archivo archivo;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final a = archivo;
+    return Tooltip(
+      message: a.nombre,
+      child: OutlinedButton.icon(
+        onPressed: () =>
+            verDocumento(context, nombre: a.nombre, cargar: () => ref.read(repoProvider).descargarArchivo(a)),
+        icon: Icon(iconoArchivo(a.nombre), size: 18),
+        label: Text('Ver archivo · ${extensionDe(a.nombre).toUpperCase()}, ${tamanoLegible(a.tamano)}'),
+      ),
+    );
+  }
+}
+
+/// Encima del historial: el filtro de los actuados con archivo o, si no hay
+/// ninguno, por qué.
+class ResumenArchivos extends StatelessWidget {
+  const ResumenArchivos({
+    required this.actos,
+    required this.conArchivo,
+    required this.filtrado,
+    required this.alFiltrar,
+    super.key,
+  });
+
+  final List<Actuacion> actos;
+
+  /// Cuántos actuados tienen aquí su archivo.
+  final int conArchivo;
+  final bool filtrado;
+  final ValueChanged<bool> alFiltrar;
+
+  @override
+  Widget build(BuildContext context) {
+    final delCej = actos.where((a) => a.delCej);
+    if (conArchivo == 0 && delCej.isEmpty) return const SizedBox.shrink();
+    final Widget contenido;
+    if (conArchivo > 0) {
+      contenido = Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          ChoiceChip(label: Text('Todo (${actos.length})'), selected: !filtrado, onSelected: (_) => alFiltrar(false)),
+          ChoiceChip(
+            label: Text('Con archivo ($conArchivo)'),
+            selected: filtrado,
+            onSelected: (_) => alFiltrar(true),
+          ),
+        ],
+      );
+    } else {
+      final porTraer = delCej
+          .where((a) => a.documento == ArchivoEnCej.pendiente || a.documento == ArchivoEnCej.fallido)
+          .length;
+      contenido = Text(
+        porTraer > 0
+            ? 'Archivos en el CEJ por traer: $porTraer. Pulsa «Actualizar» para traerlos a su actuado.'
+            : delCej.any((a) => a.documento == ArchivoEnCej.ninguno)
+            ? 'El CEJ no tiene archivos para descargar en este expediente.'
+            : 'Aún no se han traído archivos del CEJ. Pulsa «Actualizar» y cada uno quedará en su actuado.',
+        style: TextStyle(fontSize: 13, color: Tonos.of(context).tenue),
+      );
+    }
+    return Padding(padding: const EdgeInsets.only(bottom: 16), child: contenido);
+  }
+}
+
 /// Los archivos de un actuado, para abrirlos desde el historial, o cómo va el
 /// que ofrece el CEJ si aún no está.
 class ArchivosActuado extends ConsumerWidget {
@@ -22,7 +96,8 @@ class ArchivosActuado extends ConsumerWidget {
     final suyos = ref.watch(archivosPorActuadoProvider(acto.expedienteId))?[acto.id] ?? const <Archivo>[];
     // Mientras se cargan no se da ninguno por borrado.
     final cargados = ref.watch(archivosProvider(acto.expedienteId)).hasValue;
-    if (suyos.isEmpty && (acto.documento == null || !cargados)) return const SizedBox.shrink();
+    final callado = !cargados || acto.documento == null || acto.documento == ArchivoEnCej.ninguno;
+    if (suyos.isEmpty && callado) return const SizedBox.shrink();
 
     final nota = TextStyle(fontSize: 12.5, color: t.tenue);
     return Padding(
@@ -32,18 +107,10 @@ class ArchivosActuado extends ConsumerWidget {
         runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          for (final a in suyos)
-            Tooltip(
-              message: a.nombre,
-              child: OutlinedButton.icon(
-                onPressed: () =>
-                    verDocumento(context, nombre: a.nombre, cargar: () => ref.read(repoProvider).descargarArchivo(a)),
-                icon: Icon(iconoArchivo(a.nombre), size: 18),
-                label: Text('Ver archivo · ${extensionDe(a.nombre).toUpperCase()}, ${tamanoLegible(a.tamano)}'),
-              ),
-            ),
+          for (final a in suyos) BotonVerArchivo(a),
           if (suyos.isEmpty)
             ...switch (acto.documento!) {
+              ArchivoEnCej.ninguno => const [],
               ArchivoEnCej.pendiente => [Text('Tiene un archivo en el CEJ, aún sin traer.', style: nota)],
               ArchivoEnCej.fallido => [
                 Text(

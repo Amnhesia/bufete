@@ -234,6 +234,7 @@ A SUS ANTECEDENTES
       expect([for (final m in d.lectura.movimientos) m.resolucion], ['TRES', 'UNO']);
       expect(d.documentoDe(d.lectura.movimientos.last), 0);
       expect(d.documentoDe(d.lectura.movimientos.first), isNull);
+      expect(d.conArchivo, {d.lectura.movimientos.last.clave});
     });
 
     test('da las mismas huellas que el texto pegado', () {
@@ -252,7 +253,7 @@ A SUS ANTECEDENTES
     test('sin recuadros se lee la página entera', () {
       final d = leerDetalleCej(cabecera: '', pagina: _pegado);
       expect(d.lectura.movimientos, hasLength(3));
-      expect(d.conDocumento, isEmpty);
+      expect(d.conArchivo, isNull, reason: 'en el texto no se ve qué actuados tienen archivo');
     });
   });
 

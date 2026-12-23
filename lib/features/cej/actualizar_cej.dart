@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/cej.dart';
 import '../../core/complemento.dart';
+import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../data/actualizador_cej.dart';
 import '../../data/modelos.dart';
@@ -11,6 +12,7 @@ import '../../data/providers.dart';
 import '../../data/puente_cej.dart';
 import '../../widgets/comunes.dart';
 import '../expedientes/analisis_panel.dart';
+import '../expedientes/archivos_actuado.dart';
 import '../expedientes/cej_panel.dart';
 import 'complemento.dart';
 import 'identidad_cej.dart';
@@ -424,6 +426,7 @@ class _Cambios extends ConsumerWidget {
             ),
           ),
         if (c.nuevos.isNotEmpty) _Lectura(c),
+        _ArchivosTraidos(c),
         const SizedBox(height: 6),
         for (final m in c.nuevos.take(30)) FilaMovimientoCej(m, nuevo: true, expedienteId: e.id),
         if (c.nuevos.length > 30)
@@ -440,6 +443,70 @@ class _Cambios extends ConsumerWidget {
             child: Text('Sin archivo · $f', style: TextStyle(color: t.aviso, fontSize: 13)),
           ),
       ],
+    );
+  }
+}
+
+/// Los archivos que acaban de llegar, para abrirlos aquí mismo, o por qué no
+/// llegó ninguno.
+class _ArchivosTraidos extends StatelessWidget {
+  const _ArchivosTraidos(this.c);
+
+  final CambiosCej c;
+
+  static const _maximo = 10;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tonos.of(context);
+    final nota = TextStyle(fontSize: 13, color: t.tenue);
+    if (c.traidos.isEmpty) {
+      final texto = switch (c.ofrecidos) {
+        0 => 'El CEJ no tiene archivos para descargar en este expediente.',
+        final n? when c.sinTraer == 0 && c.fallidos.isEmpty =>
+          n == 1
+              ? 'El único archivo que ofrece el CEJ ya estaba en su actuado.'
+              : 'Los $n archivos que ofrece el CEJ ya estaban en sus actuados.',
+        _ => null,
+      };
+      if (texto == null) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text(texto, style: nota),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Archivos traídos', style: TextStyle(fontWeight: FontWeight.w600)),
+          for (final (m, a) in c.traidos.take(_maximo))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    [fechaCorta(m.fecha), m.acto, if (m.resolucion != null) 'Res. ${m.resolucion}'].nonNulls.join(' · '),
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  BotonVerArchivo(a),
+                ],
+              ),
+            ),
+          const SizedBox(height: 8),
+          Text(
+            c.traidos.length > _maximo
+                ? '…y ${c.traidos.length - _maximo} más. Están en el historial del expediente, en «Con archivo».'
+                : 'Quedan en el historial del expediente, en «Con archivo».',
+            style: nota,
+          ),
+        ],
+      ),
     );
   }
 }

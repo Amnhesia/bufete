@@ -84,7 +84,12 @@ class CambiosCej {
   /// Qué significa lo nuevo y qué se marcó en la agenda.
   Novedades novedades;
 
-  int documentos = 0;
+  /// Los archivos que se trajeron, cada uno con su movimiento.
+  final List<(MovimientoCej, Archivo)> traidos = [];
+  int get documentos => traidos.length;
+
+  /// Cuántos actuados tienen archivo en el CEJ; nulo si no se sabe.
+  int? ofrecidos;
 
   /// Documentos que no se pudieron traer, con el motivo.
   final List<String> fallidos = [];
@@ -352,16 +357,13 @@ class ActualizadorCej extends ChangeNotifier {
     _pasar(FaseCej.guardando);
     final especialista = distintoDelCej(l.especialista, e.especialista);
     final parte = (m['parte'] as String?)?.trim();
-    final ofrecidos = [
-      for (final m in l.movimientos)
-        if (d.documentoDe(m) != null) m,
-    ];
+    final conArchivo = d.conArchivo;
     var nuevos = const <MovimientoCej>[];
     final novedades = await conAgenda(repo, e.id, autorId: autorId, () async {
       nuevos = await repo.registrarRevisionCej(
         e,
         movimientos: l.movimientos,
-        conArchivo: {for (final m in ofrecidos) m.clave},
+        conArchivo: conArchivo,
         estado: l.situacion,
         especialista: especialista,
         // El nombre que escribió el estudio se respeta; solo se completa si falta.
@@ -378,12 +380,12 @@ class ActualizadorCej extends ChangeNotifier {
       especialista: especialista,
       archivado: l.archivado && e.activo,
       novedades: novedades,
-    );
+    )..ofrecidos = conArchivo?.length;
 
     // No solo los de lo nuevo: también los que quedaron pendientes otras veces.
     var faltan = const <(Actuacion, MovimientoCej)>[];
     try {
-      faltan = await repo.archivosPorTraer(e.id, ofrecidos);
+      if (conArchivo != null) faltan = await repo.archivosPorTraer(e.id, l.movimientos, conArchivo);
     } on ErrorDatos catch (error) {
       cambios.fallidos.add(error.mensaje);
     }
@@ -412,7 +414,7 @@ class ActualizadorCej extends ChangeNotifier {
       final bytes = base64Decode(datos);
       final ext = extensionPorContenido(bytes);
       if (ext == null) throw const ErrorDatos('el CEJ entregó un archivo de tipo desconocido');
-      await repo.subirArchivo(
+      final archivo = await repo.subirArchivo(
         expedienteId: cambios.expediente.id,
         nombre: nombreDocumentoCej(mov, ext),
         bytes: bytes,
@@ -421,7 +423,7 @@ class ActualizadorCej extends ChangeNotifier {
         notas: mov.sumilla,
         actuacionId: acto.id,
       );
-      cambios.documentos++;
+      cambios.traidos.add((mov, archivo));
       _seguidos = 0;
       // Si esto falla, la próxima vez se ve que el actuado ya tiene su archivo.
       await repo.marcarArchivoCej(acto.id, ArchivoEnCej.traido).catchError((Object _) {});

@@ -37,7 +37,7 @@ enum Vista { pdf, imagen, word, texto, ninguna }
 Vista vistaDe(String nombre) => switch (extensionDe(nombre)) {
       'pdf' => Vista.pdf,
       'jpg' || 'jpeg' || 'png' || 'webp' || 'gif' => Vista.imagen,
-      'docx' => Vista.word,
+      'docx' || 'doc' || 'rtf' => Vista.word,
       'txt' => Vista.texto,
       _ => Vista.ninguna,
     };

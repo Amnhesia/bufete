@@ -138,11 +138,11 @@ abstract class Repositorio {
   /// no estaban y guarda la fecha y el estado. Un expediente recién abierto
   /// pasa a «En trámite». Devuelve los movimientos nuevos, del más reciente al
   /// más antiguo. [conArchivo] son las claves de los que tienen un archivo para
-  /// descargar en el CEJ.
+  /// descargar en el CEJ; nulo si no se sabe.
   Future<List<MovimientoCej>> registrarRevisionCej(
     Expediente e, {
     List<MovimientoCej> movimientos = const [],
-    Set<String> conArchivo = const {},
+    Set<String>? conArchivo,
     String? estado,
     String? especialista,
     String? organo,
@@ -165,7 +165,11 @@ abstract class Repositorio {
           autorId: autorId,
           origen: 'cej',
           clave: m.clave,
-          documento: conArchivo.contains(m.clave) ? ArchivoEnCej.pendiente : null,
+          documento: switch (conArchivo?.contains(m.clave)) {
+            null => null,
+            true => ArchivoEnCej.pendiente,
+            false => ArchivoEnCej.ninguno,
+          },
         ).toMap(),
       );
       nuevos.add(m);
@@ -187,25 +191,28 @@ abstract class Repositorio {
     return nuevos.reversed.toList();
   }
 
-  /// De los movimientos que tienen archivo en el CEJ ([ofrecidos]), los que
-  /// faltan en su actuado: primero los que nunca se pidieron y al final los que
-  /// fallaron. Un archivo que ya estaba suelto en el expediente se engancha a su
-  /// actuado sin volver a traerlo.
-  Future<List<(Actuacion, MovimientoCej)>> archivosPorTraer(String expedienteId, List<MovimientoCej> ofrecidos) async {
-    if (ofrecidos.isEmpty) return const [];
+  /// De los movimientos leídos, los que tienen archivo en el CEJ
+  /// ([conArchivo], por su clave) y les falta en su actuado: primero los que
+  /// nunca se pidieron y al final los que fallaron. Un archivo que ya estaba
+  /// suelto en el expediente se engancha a su actuado sin volver a traerlo. En
+  /// los demás actuados se anota que el CEJ no tiene archivo.
+  Future<List<(Actuacion, MovimientoCej)>> archivosPorTraer(
+      String expedienteId, List<MovimientoCej> leidos, Set<String> conArchivo) async {
+    final ofrecidos = [for (final m in leidos) if (conArchivo.contains(m.clave)) m];
     final porClave = {for (final a in await actuaciones(expedienteId)) ?a.clave: a};
     final guardados = await archivos(expedienteId: expedienteId);
-    final conArchivo = {for (final x in guardados) ?x.actuacionId};
+    final yaTienen = {for (final x in guardados) ?x.actuacionId};
     final sueltos = [for (final x in guardados) if (x.actuacionId == null) x];
     final nuevos = <(Actuacion, MovimientoCej)>[], fallidos = <(Actuacion, MovimientoCej)>[];
     final sinAnotar = <Actuacion>[];
+    Actuacion? actoDe(MovimientoCej m) => m.claves.map((c) => porClave[c]).nonNulls.firstOrNull;
     for (final m in ofrecidos) {
-      final a = m.claves.map((c) => porClave[c]).nonNulls.firstOrNull;
+      final a = actoDe(m);
       if (a == null || a.documento == ArchivoEnCej.traido) continue;
-      if (!conArchivo.contains(a.id)) {
+      if (!yaTienen.contains(a.id)) {
         final suelto = _sueltoDe(m, sueltos, ofrecidos);
         if (suelto == null) {
-          if (a.documento == null) sinAnotar.add(a.copyWith(documento: ArchivoEnCej.pendiente));
+          if (a.documento == null || a.documento == ArchivoEnCej.ninguno) sinAnotar.add(a.copyWith(documento: ArchivoEnCej.pendiente));
           (a.documento == ArchivoEnCej.fallido ? fallidos : nuevos).add((a, m));
           continue;
         }
@@ -213,6 +220,13 @@ abstract class Repositorio {
         await guardarArchivo(suelto.copyWith(actuacionId: a.id));
       }
       await marcarArchivoCej(a.id, ArchivoEnCej.traido);
+    }
+    final conOferta = {for (final m in ofrecidos) ?actoDe(m)?.id};
+    for (final m in leidos) {
+      final a = actoDe(m);
+      if (a == null || conOferta.contains(a.id)) continue;
+      if (a.documento == ArchivoEnCej.ninguno || a.documento == ArchivoEnCej.traido) continue;
+      sinAnotar.add(a.copyWith(documento: ArchivoEnCej.ninguno));
     }
     // La primera vez pueden ser cientos: por tandas, para no esperar uno a uno.
     for (var i = 0; i < sinAnotar.length; i += 8) {

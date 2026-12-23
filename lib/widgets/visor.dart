@@ -9,6 +9,7 @@ import '../core/archivos.dart';
 import '../core/descarga.dart';
 import '../core/importar_docx.dart';
 import '../core/tema.dart';
+import '../core/word_antiguo.dart';
 
 /// Muestra un documento sin descargarlo: PDF con el visor del navegador,
 /// imágenes con zoom, texto de los Word y de los .txt.
@@ -149,7 +150,7 @@ class _VisorState extends State<_Visor> {
       case Vista.word || Vista.texto:
         String texto;
         try {
-          texto = vista == Vista.word ? textoDocx(bytes) : utf8.decode(bytes, allowMalformed: true);
+          texto = vista == Vista.word ? textoWord(bytes) : utf8.decode(bytes, allowMalformed: true);
         } on ErrorImportacion catch (e) {
           return _sinVista(context, bytes, e.mensaje);
         }

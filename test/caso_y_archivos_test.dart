@@ -27,7 +27,7 @@ void main() {
       expect(tipoMime('a.DOCX'), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
       expect(vistaDe('a.pdf'), Vista.pdf);
       expect(vistaDe('a.png'), Vista.imagen);
-      expect(vistaDe('a.docx'), Vista.word);
+      expect([for (final n in ['a.docx', 'a.doc', 'a.RTF']) vistaDe(n)], everyElement(Vista.word));
       expect(vistaDe('a.xlsx'), Vista.ninguna);
       expect(tamanoLegible(1536), '2 KB');
       expect(tamanoLegible(2621440), '2.5 MB');

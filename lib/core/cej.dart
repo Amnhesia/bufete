@@ -431,6 +431,15 @@ class DetalleCej {
   final Map<String, int> origen;
   final Set<int> conDocumento;
 
+  /// Las claves de los movimientos con documento; nulo si no se sabe, porque
+  /// la página se leyó como texto.
+  Set<String>? get conArchivo => origen.isEmpty
+      ? null
+      : {
+          for (final m in lectura.movimientos)
+            if (documentoDe(m) != null) m.clave,
+        };
+
   /// Posición del recuadro de [m], si tiene documento.
   int? documentoDe(MovimientoCej m) {
     final i = origen[m.clave];
