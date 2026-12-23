@@ -9,10 +9,10 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 /// Versión incluida. La misma que `version` en el manifiesto.
-const versionComplemento = '1.3.0';
+const versionComplemento = '1.4.0';
 
 /// La más antigua con la que todo funciona: con una anterior se pide actualizar.
-const versionMinima = '1.3.0';
+const versionMinima = '1.4.0';
 
 const carpetaComplemento = 'assets/complemento';
 const archivosComplemento = [

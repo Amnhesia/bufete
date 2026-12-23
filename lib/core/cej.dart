@@ -440,6 +440,9 @@ class DetalleCej {
             if (documentoDe(m) != null) m.clave,
         };
 
+  /// La misma lectura, con el botón en los recuadros [indices].
+  DetalleCej conBotonEn(Set<int> indices) => DetalleCej(lectura, origen: origen, conDocumento: indices);
+
   /// Posición del recuadro de [m], si tiene documento.
   int? documentoDe(MovimientoCej m) {
     final i = origen[m.clave];

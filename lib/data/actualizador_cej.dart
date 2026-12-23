@@ -46,13 +46,25 @@ enum FaseCej {
   guardando,
   documentos,
 
+  /// No se ve ningún «Descargar»: la persona dice si lo hay y cuál es.
+  sinBoton,
+
   /// La persona cerró la ventana, o algo falló. Se puede reintentar.
   detenido,
   terminado;
 
   /// Espera algo de la persona en la ventana del CEJ.
-  bool get esperaPersona =>
-      const {captcha, pausa, pausaLarga, identidad, identidadLista, verificacion, sinResultados, elegir}.contains(this);
+  bool get esperaPersona => const {
+    captcha,
+    pausa,
+    pausaLarga,
+    identidad,
+    identidadLista,
+    verificacion,
+    sinResultados,
+    elegir,
+    sinBoton,
+  }.contains(this);
 
   static FaseCej? desde(Object? s) => switch (s) {
     'captcha' => captcha,
@@ -110,11 +122,15 @@ class CambiosCej {
   /// La persona desmarcó traer los archivos.
   bool sinPedir = false;
 
-  /// Actuados que dicen «Descargar» con un enlace que no se reconoce.
-  int sinReconocer = 0;
+  /// No se vio ningún «Descargar» y nadie confirmó que no lo haya.
+  bool sinBoton = false;
+
+  /// Cómo está hecha la página del CEJ, sin datos del expediente: sirve para
+  /// corregir el complemento si no reconoce algo.
+  String? informe;
 
   /// Hay archivos que la persona tendría que bajar por su cuenta.
-  bool get aMano => fallidos.isNotEmpty || sinReconocer > 0;
+  bool get aMano => fallidos.isNotEmpty;
 
   bool get sinNovedades => nuevos.isEmpty && estado == null && especialista == null && documentos == 0;
 }
@@ -153,6 +169,8 @@ class ActualizadorCej extends ChangeNotifier {
     this.conDocumentos = true,
     this.dejarAbierta = false,
     this.alGuardar,
+    this.sinArchivos,
+    this.alConfirmarSinArchivos,
   }) : assert(cola.isNotEmpty);
 
   /// Archivos que se traen como mucho de una vez: al actualizar un solo
@@ -177,11 +195,18 @@ class ActualizadorCej extends ChangeNotifier {
   /// Avisa de que un expediente quedó guardado.
   final void Function(Expediente e)? alGuardar;
 
+  /// La persona ya dijo que ese expediente no tiene «Descargar» en el CEJ.
+  final bool Function(Expediente e)? sinArchivos;
+  final void Function(Expediente e)? alConfirmarSinArchivos;
+
   /// Traer también los archivos que falten en los actuados.
   bool conDocumentos;
 
   /// Al terminar, la ventana del CEJ se queda abierta para mirarla.
   final bool dejarAbierta;
+
+  /// Cómo está hecha la página del expediente actual.
+  String? get informe => _cambios?.informe;
 
   int get maximo => cola.length == 1 ? maximoDocumentos : maximoEnCola;
 
@@ -205,6 +230,7 @@ class ActualizadorCej extends ChangeNotifier {
   Future<void> _trabajo = Future.value();
   Timer? _espera;
   CambiosCej? _cambios;
+  DetalleCej? _leido;
   Map<int, (Actuacion, MovimientoCej)> _pedidos = {};
   int _seguidos = 0;
 
@@ -228,6 +254,17 @@ class ActualizadorCej extends ChangeNotifier {
   /// Pasa al siguiente. Si el actual ya se leyó, solo se dejan los archivos
   /// que faltan.
   void saltar() => _cambios == null ? _siguiente() : _terminarActual();
+
+  /// La persona confirma que el expediente no tiene «Descargar» en el CEJ: no
+  /// se le pregunta más.
+  void noTieneArchivos() {
+    _trabajo = _trabajo.then((_) => _fase == FaseCej.sinBoton ? _confirmarSinArchivos() : null);
+  }
+
+  Future<void> _confirmarSinArchivos() {
+    alConfirmarSinArchivos?.call(actual);
+    return _pedirArchivos(const {});
+  }
 
   /// Escribe el documento guardado en la ventana del CEJ que lo pide.
   void ponerIdentidad() {
@@ -313,6 +350,12 @@ class ActualizadorCej extends ChangeNotifier {
           await _guardarDocumento(m);
         case 'documentos_fin':
           _terminarActual();
+        case 'botones':
+          if (_fase == FaseCej.sinBoton) {
+            await _pedirArchivos({for (final i in (m['indices'] as List?) ?? const <Object?>[]) (i! as num).toInt()});
+          }
+        case 'sin_archivos':
+          if (_fase == FaseCej.sinBoton) await _confirmarSinArchivos();
         case 'cerrada':
           _cerrada = true;
           // Lo leído ya está guardado: solo faltaban archivos.
@@ -381,9 +424,10 @@ class ActualizadorCej extends ChangeNotifier {
     _pasar(FaseCej.guardando);
     final especialista = distintoDelCej(l.especialista, e.especialista);
     final parte = (m['parte'] as String?)?.trim();
-    // Si algún «Descargar» no se reconoce, no se puede decir que no haya archivos.
-    final sinReconocer = (m['sinReconocer'] as num?)?.toInt() ?? 0;
-    final conArchivo = sinReconocer > 0 && (d.conArchivo?.isEmpty ?? false) ? null : d.conArchivo;
+    // Que no se vea ningún «Descargar» no quiere decir que no lo haya: puede ser
+    // que no se reconozca.
+    final dudoso = (d.conArchivo?.isEmpty ?? false) && !(sinArchivos?.call(e) ?? false);
+    final conArchivo = dudoso ? null : d.conArchivo;
     var nuevos = const <MovimientoCej>[];
     final novedades = await conAgenda(repo, e.id, autorId: autorId, () async {
       nuevos = await repo.registrarRevisionCej(
@@ -399,7 +443,7 @@ class ActualizadorCej extends ChangeNotifier {
       );
     });
     if (_cerrado || id != _id) return;
-    final cambios = _cambios =
+    _cambios =
         CambiosCej(
             e,
             nuevos: nuevos,
@@ -408,13 +452,34 @@ class ActualizadorCej extends ChangeNotifier {
             archivado: l.archivado && e.activo,
             novedades: novedades,
           )
-          ..ofrecidos = conArchivo?.length
-          ..sinReconocer = sinReconocer;
+          ..sinBoton = dudoso
+          ..informe = m['informe'] as String?;
+    _leido = d;
+    if (dudoso) {
+      alGuardar?.call(e);
+      // Al actualizar varios no se detiene la cola por esto.
+      if (!conDocumentos || cola.length > 1) return _terminarActual();
+      _pasar(FaseCej.sinBoton);
+      return canal.enviar({'tipo': 'preguntar_boton', 'id': id});
+    }
+    await _pedirArchivos();
+  }
 
-    // No solo los de lo nuevo: también los que quedaron pendientes otras veces.
+  /// Pide los archivos que falten en los actuados, no solo los de lo nuevo:
+  /// también los que quedaron pendientes otras veces. [indices] son los
+  /// recuadros con botón, si los dijo la persona.
+  Future<void> _pedirArchivos([Set<int>? indices]) async {
+    final id = _id;
+    final cambios = _cambios!;
+    final e = cambios.expediente;
+    final d = indices == null ? _leido! : _leido!.conBotonEn(indices);
+    final conArchivo = d.conArchivo;
+    cambios
+      ..ofrecidos = conArchivo?.length
+      ..sinBoton = false;
     var faltan = const <(Actuacion, MovimientoCej)>[];
     try {
-      if (conArchivo != null) faltan = await repo.archivosPorTraer(e.id, l.movimientos, conArchivo);
+      if (conArchivo != null) faltan = await repo.archivosPorTraer(e.id, d.lectura.movimientos, conArchivo);
     } on ErrorDatos catch (error) {
       cambios.fallidos.add(error.mensaje);
     }
@@ -426,7 +491,10 @@ class ActualizadorCej extends ChangeNotifier {
         ..sinPedir = faltan.isNotEmpty;
       return _terminarActual();
     }
-    _pedidos = {for (final f in faltan.take(maximo)) d.documentoDe(f.$2)!: f};
+    final pedidos = {for (final f in faltan) d.documentoDe(f.$2)!: f};
+    // El botón que pulsó la persona va primero: si ese funciona, los demás también.
+    final orden = {...?indices?.where(pedidos.containsKey), ...pedidos.keys}.take(maximo);
+    _pedidos = {for (final i in orden) i: pedidos[i]!};
     cambios.sinTraer = faltan.length - _pedidos.length;
     documentosPedidos = _pedidos.length;
     _pasar(FaseCej.documentos);

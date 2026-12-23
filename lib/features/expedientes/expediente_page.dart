@@ -426,6 +426,8 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
           final conArchivo = [for (final a in todas) if (archivos?.containsKey(a.id) ?? false) a];
           final filtrado = _soloConArchivo && conArchivo.isNotEmpty;
           final lista = filtrado ? conArchivo : todas;
+          // Si no se vio ninguno, puede ser que no se reconozca el botón del CEJ.
+          final seVieron = todas.any((a) => a.faltaArchivo || a.documento == ArchivoEnCej.traido);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (archivos != null)
               ResumenArchivos(
@@ -466,8 +468,14 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
                             style: TextStyle(fontSize: 12, color: t.tenue),
                           ),
                           if (a.delCej) Etiqueta('CEJ', color: t.tenue),
-                          if (a.documento == ArchivoEnCej.ninguno && !conArchivo.contains(a))
-                            Text('Sin archivo en el CEJ', style: TextStyle(fontSize: 12, color: t.tenue)),
+                          if (a.delCej &&
+                              !a.faltaArchivo &&
+                              a.documento != ArchivoEnCej.traido &&
+                              !conArchivo.contains(a)) ...[
+                            if (a.documento == ArchivoEnCej.ninguno && seVieron)
+                              Text('Sin archivo en el CEJ', style: TextStyle(fontSize: 12, color: t.tenue)),
+                            AdjuntarActuado(a),
+                          ],
                           if (a.visibleCliente) Etiqueta('Lo ve el cliente', color: t.ok),
                         ]),
                         LineaLectura(widget.e, a),

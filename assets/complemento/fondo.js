@@ -5,6 +5,8 @@
 const CEJ = 'https://cej.pj.gob.pe/cej/forms/busquedaform.html';
 const ANCHO = 660;
 const ALTO = 780;
+// Con este ancho el CEJ se ve como en una pestaña normal.
+const ANCHO_COMPLETO = 1240;
 
 const FORMATO = {
   expediente: /^\d{5}$/,
@@ -94,6 +96,63 @@ async function consultar(m, remitente) {
   return { ok: true };
 }
 
+/// Ensancha la ventana del CEJ, hacia la izquierda, o la deja como estaba.
+async function ensanchar(c, ventana, volver) {
+  const { id, left, width } = await chrome.windows.get(ventana);
+  if (volver) {
+    if (c.antes) await chrome.windows.update(id, c.antes);
+  } else if (width < ANCHO_COMPLETO) {
+    await guardar({ ...c, antes: { left, width } });
+    await chrome.windows.update(id, { left: Math.max(0, left + width - ANCHO_COMPLETO), width: ANCHO_COMPLETO });
+  }
+  return { ok: true };
+}
+
+// ---- Qué baja un botón que no dice adónde lleva -----------------------------
+
+// Solo mientras el complemento pulsa uno: { url, hecho, avisar }.
+let vigilia = null;
+const delSitio = (url) => /^(blob:)?https:\/\/cej\.pj\.gob\.pe\//.test(url ?? '');
+
+function vigilar() {
+  const v = { url: null };
+  v.hecho = new Promise((bien) => {
+    v.avisar = (url) => {
+      v.url ??= url;
+      bien();
+    };
+  });
+  vigilia = v;
+  return { ok: true };
+}
+
+async function vigilado() {
+  const v = vigilia;
+  await Promise.race([v?.hecho, new Promise((r) => setTimeout(r, 8000))]);
+  if (vigilia === v) vigilia = null;
+  return { url: v?.url ?? null };
+}
+
+chrome.downloads.onCreated.addListener((d) => {
+  const url = d.finalUrl || d.url;
+  if (!vigilia || !delSitio(url)) return;
+  vigilia.avisar(url);
+  // El archivo lo pide el complemento para guardarlo en su actuado: no hace
+  // falta que quede también en la carpeta de descargas.
+  chrome.downloads.cancel(d.id).then(() => chrome.downloads.erase({ id: d.id })).catch(() => {});
+});
+
+/// Una pestaña que abrió ese botón: interesa su dirección y se cierra.
+function esDeLaVigilia(tab, url) {
+  if (!vigilia || !delSitio(url)) return false;
+  vigilia.avisar(url);
+  chrome.tabs.remove(tab).catch(() => {});
+  return true;
+}
+chrome.tabs.onUpdated.addListener((id, cambio) => {
+  if (vigilia?.pestana === id) esDeLaVigilia(id, cambio.url);
+});
+
 async function deLaApp(m, remitente) {
   const c = await leer();
   switch (m.tipo) {
@@ -124,8 +183,10 @@ async function deLaApp(m, remitente) {
       await chrome.tabs.sendMessage(c.lector, { tipo: 'documentos', id: c.id, indices: m.indices });
       return { ok: true };
     case 'parar':
-      // Lo que quedaba por descargar ya no se espera; la ventana sigue abierta.
-      if (c?.id === m.id) await chrome.tabs.sendMessage(c.lector, { tipo: 'parar', id: c.id }).catch(() => {});
+    case 'preguntar_boton':
+      // Lo que quedaba por descargar ya no se espera, o hay que preguntar a la
+      // persona cuál es el botón. La ventana sigue abierta.
+      if (c?.id === m.id) await chrome.tabs.sendMessage(c.lector, { tipo: m.tipo, id: c.id }).catch(() => {});
       return { ok: true };
     default:
       return { error: 'Mensaje desconocido.' };
@@ -138,6 +199,8 @@ async function delCej(m, remitente) {
   if (!c || !c.pestanas.includes(remitente.tab.id)) return null;
   if (m.tipo === 'inicio') return { id: c.id, numero: c.numero, parte: c.parte };
   if (m.id !== c.id) return null;
+  if (m.tipo === 'ancho') return ensanchar(c, remitente.tab.windowId, m.volver);
+  if (m.tipo === 'vigilar') return vigilar();
   if (m.tipo === 'parte') {
     await guardar({ ...c, parte: m.parte });
     return { ok: true };
@@ -154,6 +217,10 @@ chrome.runtime.onMessage.addListener((m, remitente, responder) => {
     setTimeout(() => responder({ ok: true }), Math.min(Number(m.ms) || 0, 5000));
     return true;
   }
+  if (m.de === 'cej' && m.tipo === 'vigilado') {
+    vigilado().then(responder);
+    return true;
+  }
   enSerie(() => (m.de === 'app' ? deLaApp(m, remitente) : delCej(m, remitente))).then(
     responder,
     (e) => responder({ error: String(e?.message ?? e) }),
@@ -162,12 +229,16 @@ chrome.runtime.onMessage.addListener((m, remitente, responder) => {
 });
 
 // El CEJ puede abrir el detalle en otra pestaña: también es de la consulta.
-chrome.tabs.onCreated.addListener((tab) =>
+chrome.tabs.onCreated.addListener((tab) => {
+  if (vigilia) {
+    vigilia.pestana = tab.id;
+    if (esDeLaVigilia(tab.id, tab.pendingUrl || tab.url)) return;
+  }
   enSerie(async () => {
     const c = await leer();
     if (c?.pestanas.includes(tab.openerTabId)) await guardar({ ...c, pestanas: [...c.pestanas, tab.id] });
-  }),
-);
+  });
+});
 
 chrome.tabs.onRemoved.addListener((id) =>
   enSerie(async () => {

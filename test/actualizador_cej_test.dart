@@ -82,6 +82,8 @@ void main() {
     bool dejarAbierta = false,
     IdentidadCej? Function()? identidad,
     ValueChanged<Expediente>? alGuardar,
+    bool Function(Expediente)? sinArchivos,
+    ValueChanged<Expediente>? alConfirmar,
   }) {
     final a = ActualizadorCej(
       canal: canal,
@@ -92,6 +94,8 @@ void main() {
       dejarAbierta: dejarAbierta,
       identidad: identidad,
       alGuardar: alGuardar,
+      sinArchivos: sinArchivos,
+      alConfirmarSinArchivos: alConfirmar,
     )..iniciar();
     addTearDown(a.dispose);
     return a;
@@ -166,7 +170,7 @@ void main() {
     for (final m in sinNada['movimientos']! as List<Map<String, Object>>) {
       m['documento'] = false;
     }
-    final a = actualizar(['e1']);
+    final a = actualizar(['e1'], sinArchivos: (_) => true);
     canal.responder(sinNada);
     await reposo();
     expect(a.fase, FaseCej.terminado, reason: 'no hay nada que traer');
@@ -478,20 +482,74 @@ void main() {
     expect(a.fase, FaseCej.documentos);
   });
 
-  test('si no se reconoce el enlace de «Descargar», no se dice que no hay archivo', () async {
+  Map<String, Object?> sinBotones(String autos) => {
+    ..._detalle(autos),
+    'movimientos': [
+      for (final t in [_tres, _escrito, _uno]) {'texto': t, 'documento': false},
+    ],
+    'informe': 'Recuadros: 3',
+  };
+
+  test('si no se ve «Descargar», se pregunta y la persona enseña cuál es', () async {
     final a = actualizar(['e1']);
+    canal.responder(sinBotones(_e1));
+    await reposo();
+    expect((a.fase, a.fase.esperaPersona, a.informe), (FaseCej.sinBoton, true, 'Recuadros: 3'));
+    expect(canal.tipos.last, 'preguntar_boton');
+    expect((await acto('AUTO')).documento, isNull, reason: 'aún no se sabe');
+
+    // Pulsó el del tercer recuadro; en el primero hay otro igual.
     canal.responder({
-      ..._detalle(_e1),
-      'movimientos': [
-        for (final t in [_tres, _escrito, _uno]) {'texto': t, 'documento': false},
-      ],
-      'sinReconocer': 2,
+      'tipo': 'botones',
+      'indices': [2, 0],
     });
     await reposo();
-    expect(a.fase, FaseCej.terminado);
+    expect(a.fase, FaseCej.documentos);
+    expect(canal.enviados.last['indices'], [2, 0], reason: 'primero el que pulsó');
+    for (final i in [2, 0]) {
+      canal.responder({'tipo': 'documento', 'indice': i, 'datos': base64Encode(utf8.encode('%PDF-1.4 $i'))});
+    }
+    canal.responder({'tipo': 'documentos_fin'});
+    await reposo();
     final c = a.resultados.single;
-    expect((c.sinReconocer, c.ofrecidos, a.sigueAbierta), (2, null, true));
+    expect((c.documentos, c.ofrecidos, c.sinBoton, a.sigueAbierta), (2, 2, false, false));
+    expect((await acto('ESCRITO')).documento, ArchivoEnCej.ninguno);
+  });
+
+  test('si la persona dice que no tiene, no se le pregunta más', () async {
+    final confirmados = <String>{};
+    ActualizadorCej otra() =>
+        actualizar(['e1'], sinArchivos: (e) => confirmados.contains(e.id), alConfirmar: (e) => confirmados.add(e.id));
+    // Lo dice en la ventana del CEJ o en la aplicación.
+    for (final desdeElCej in [true, false]) {
+      confirmados.clear();
+      final a = otra();
+      canal.responder(sinBotones(_e1));
+      await reposo();
+      desdeElCej ? canal.responder({'tipo': 'sin_archivos'}) : a.noTieneArchivos();
+      await reposo();
+      expect((a.fase, a.resultados.single.ofrecidos, confirmados.single), (FaseCej.terminado, 0, 'e1'));
+    }
+    final b = otra();
+    canal.responder(sinBotones(_e1));
+    await reposo();
+    expect((b.fase, b.resultados.single.sinBoton), (FaseCej.terminado, false));
+    expect((await acto('ESCRITO')).documento, ArchivoEnCej.ninguno);
+  });
+
+  test('sin saber si tiene, no se dice que no hay archivo; al actualizar varios no se detiene', () async {
+    final a = actualizar(['e1']);
+    canal.responder(sinBotones(_e1));
+    await reposo();
+    a.saltar();
+    await reposo();
+    expect((a.fase, a.resultados.single.sinBoton, a.resultados.single.ofrecidos), (FaseCej.terminado, true, null));
     expect((await acto('AUTO')).documento, isNull);
+
+    final b = actualizar(['e1', 'e2']);
+    canal.responder(sinBotones(_e1));
+    await reposo();
+    expect((b.indice, b.resultados.single.sinBoton), (1, true));
   });
 
   test('un archivo que falla también refresca la pantalla', () async {

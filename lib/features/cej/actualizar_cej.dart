@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,7 +33,12 @@ Future<void> actualizarDesdeCej(
     final listo = await instalarComplemento(context, expediente: lista.length == 1 ? lista.first : null);
     if (!listo || !context.mounted) return;
   }
-  await showDialog<void>(context: context, barrierDismissible: false, builder: (_) => _Actualizar(lista, dejarAbierta));
+  final otraVez = await showDialog<Expediente>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _Actualizar(lista, dejarAbierta),
+  );
+  if (otraVez != null && context.mounted) await actualizarDesdeCej(context, ref, [otraVez]);
 }
 
 /// Abre el CEJ con los datos de [e] ya puestos y lo deja abierto. En el
@@ -46,6 +52,9 @@ Future<void> abrirEnCej(BuildContext context, WidgetRef ref, Expediente e) async
 
 const _claveDocumentos = 'bufete.cej.documentos';
 
+/// Expedientes que no tienen «Descargar» en el CEJ, según dijo la persona.
+const _claveSinArchivos = 'bufete.cej.sinarchivos';
+
 class _Actualizar extends ConsumerStatefulWidget {
   const _Actualizar(this.lista, this.dejarAbierta);
 
@@ -58,6 +67,8 @@ class _Actualizar extends ConsumerStatefulWidget {
 
 class _ActualizarState extends ConsumerState<_Actualizar> {
   late final ActualizadorCej _a;
+  late final _prefs = ref.read(prefsProvider);
+  Set<String> get _sinArchivos => {...?_prefs.getStringList(_claveSinArchivos)};
 
   @override
   void initState() {
@@ -73,6 +84,9 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
       conDocumentos: ref.read(prefsProvider).getBool(_claveDocumentos) ?? true,
       dejarAbierta: widget.dejarAbierta,
       alGuardar: (e) => refrescarCej(contenedor, e.id),
+      // En «Abrir el CEJ» se pregunta siempre: la ventana queda para eso.
+      sinArchivos: (e) => !widget.dejarAbierta && _sinArchivos.contains(e.id),
+      alConfirmarSinArchivos: (e) => _prefs.setStringList(_claveSinArchivos, [..._sinArchivos, e.id]),
     )..iniciar();
   }
 
@@ -147,6 +161,12 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
                           : _a.fase == FaseCej.documentos
                           // Los movimientos ya están guardados: no hay nada que cancelar.
                           ? [OutlinedButton(onPressed: _a.saltar, child: const Text('Dejar los que faltan'))]
+                          : _a.fase == FaseCej.sinBoton
+                          ? [
+                              TextButton(onPressed: _a.saltar, child: const Text('Ahora no')),
+                              const SizedBox(width: 8),
+                              OutlinedButton(onPressed: _a.noTieneArchivos, child: const Text('No tiene archivos')),
+                            ]
                           : [
                               TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
                               if (varios) ...[
@@ -275,6 +295,13 @@ class _Estado extends StatelessWidget {
       FaseCej.leyendo => (null, 'Leyendo el expediente…', null),
       FaseCej.guardando => (null, 'Guardando los movimientos…', null),
       FaseCej.documentos => (null, 'Trayendo los archivos…', _avance()),
+      FaseCej.sinBoton => (
+        Icons.ads_click,
+        '¿Este expediente tiene «Descargar» en el CEJ?',
+        'Los movimientos ya están guardados, pero no se ve ningún botón para bajar archivos. Si tú lo ves en la '
+            'ventana del CEJ, pulsa abajo «Sí, mostrar cuál es» y después el botón: llegarán todos a sus actuados y la '
+            'próxima vez se hará solo.',
+      ),
       FaseCej.detenido => (Icons.error_outline, 'No se completó', a.detalle),
       FaseCej.terminado => (Icons.check, 'Listo', null),
     };
@@ -334,6 +361,7 @@ class _Estado extends StatelessWidget {
                           icon: const Icon(Icons.open_in_new, size: 18),
                           label: const Text('Ver la ventana del CEJ'),
                         ),
+                      if (a.fase == FaseCej.sinBoton) _CopiarInforme(a.informe),
                       if (reintentar)
                         OutlinedButton.icon(
                           onPressed: a.reintentar,
@@ -452,7 +480,7 @@ class _Cambios extends ConsumerWidget {
 
 /// Los archivos que acaban de llegar, para abrirlos aquí mismo, o por qué no
 /// llegó ninguno.
-class _ArchivosTraidos extends StatelessWidget {
+class _ArchivosTraidos extends ConsumerWidget {
   const _ArchivosTraidos(this.c);
 
   final CambiosCej c;
@@ -460,12 +488,12 @@ class _ArchivosTraidos extends StatelessWidget {
   static const _maximo = 10;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final t = Tonos.of(context);
     final nota = TextStyle(fontSize: 13, color: t.tenue);
     if (c.traidos.isEmpty) {
       final texto = switch (c.ofrecidos) {
-        0 => 'El CEJ no tiene archivos para descargar en este expediente.',
+        0 => 'Este expediente no tiene archivos para descargar en el CEJ.',
         final n? when c.sinTraer == 0 && c.fallidos.isEmpty =>
           n == 1
               ? 'El único archivo que ofrece el CEJ ya estaba en su actuado.'
@@ -475,7 +503,25 @@ class _ArchivosTraidos extends StatelessWidget {
       if (texto == null) return const SizedBox.shrink();
       return Padding(
         padding: const EdgeInsets.only(top: 6),
-        child: Text(texto, style: nota),
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text(texto, style: nota),
+            if (c.ofrecidos == 0)
+              TextButton(
+                onPressed: () {
+                  final prefs = ref.read(prefsProvider);
+                  prefs.setStringList(_claveSinArchivos, [
+                    ...?prefs.getStringList(_claveSinArchivos)?.where((id) => id != c.expediente.id),
+                  ]);
+                  // Se vuelve a consultar, y esta vez se pregunta cuál es el botón.
+                  Navigator.pop(context, c.expediente);
+                },
+                child: const Text('Sí tiene: volver a mirar'),
+              ),
+          ],
+        ),
       );
     }
     return Padding(
@@ -527,9 +573,9 @@ class _Faltantes extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lineas = [
-      if (c.sinReconocer > 0)
-        '${c.sinReconocer == 1 ? '1 actuado muestra' : '${c.sinReconocer} actuados muestran'} «Descargar» en el CEJ, '
-            'pero el complemento no reconoce el enlace.',
+      if (c.sinBoton)
+        'No se vio ningún «Descargar» en la página del CEJ. Si lo tiene, actualiza solo este expediente y muéstrale el '
+            'botón en la ventana del CEJ.',
       ...c.fallidos,
       if (c.sinTraer > 0)
         '${c.sinTraer == 1 ? 'Quedó 1 archivo' : 'Quedaron ${c.sinTraer} archivos'} por traer. '
@@ -551,7 +597,39 @@ class _Faltantes extends StatelessWidget {
               padding: const EdgeInsets.only(top: 4),
               child: Text(l, style: TextStyle(color: color, fontSize: 13)),
             ),
+          if (c.aMano || c.sinBoton) Align(alignment: Alignment.centerLeft, child: _CopiarInforme(c.informe)),
         ],
+      ),
+    );
+  }
+}
+
+/// Copia cómo está hecha la página del CEJ, para quien mantiene el complemento.
+class _CopiarInforme extends StatefulWidget {
+  const _CopiarInforme(this.informe);
+
+  final String? informe;
+
+  @override
+  State<_CopiarInforme> createState() => _CopiarInformeState();
+}
+
+class _CopiarInformeState extends State<_CopiarInforme> {
+  bool _copiado = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final texto = widget.informe;
+    if (texto == null) return const SizedBox.shrink();
+    return Tooltip(
+      message: 'Cómo está hecha la página del CEJ, para poder corregir el complemento.\nNo lleva nombres, sumillas ni números.',
+      child: TextButton.icon(
+        onPressed: () async {
+          await Clipboard.setData(ClipboardData(text: texto));
+          if (mounted) setState(() => _copiado = true);
+        },
+        icon: Icon(_copiado ? Icons.check : Icons.copy, size: 16),
+        label: Text(_copiado ? 'Informe copiado' : 'Copiar informe técnico'),
       ),
     );
   }

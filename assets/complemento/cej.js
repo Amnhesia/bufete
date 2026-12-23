@@ -29,8 +29,9 @@
   // ---- Aviso al pie de la ventana --------------------------------------------
 
   let pie;
-  /// [accion] es un botón: { texto, hacer }. [reloj], lo que va cambiando solo.
-  function decir(texto, { accion, reloj = '' } = {}) {
+  /// Cada una de las [acciones] es un botón: { texto, hacer }. [reloj], lo que
+  /// va cambiando solo.
+  function decir(texto, { acciones = [], reloj = '' } = {}) {
     if (!pie?.caja.isConnected) {
       const caja = document.createElement('div');
       caja.id = 'bufete-aviso';
@@ -45,20 +46,30 @@
         button { font: inherit; font-weight: 600; color: #1E2530; background: #fff; border: 0; border-radius: 6px;
           padding: 7px 14px; cursor: pointer; }
         button:focus-visible { outline: 3px solid #E8A0A8; outline-offset: 2px; }
-        [hidden] { display: none; }
-      </style><div><p><span role="status"><b></b><span></span></span><i aria-hidden="true"></i></p><button type="button" hidden></button></div>`;
+        .b { display: flex; flex-wrap: wrap; gap: 8px; }
+        .b:empty { display: none; }
+      </style><div><p><span role="status"><b></b><span></span></span><i aria-hidden="true"></i></p><span class="b"></span></div>`;
       sombra.querySelector('b').textContent = `Bufete · ${CODIGO}`;
-      const boton = sombra.querySelector('button');
-      boton.addEventListener('click', (e) => e.isTrusted && pie.accion?.hacer());
-      pie = { caja, boton, texto: sombra.querySelector('span span'), reloj: sombra.querySelector('i') };
+      pie = { caja, botones: sombra.querySelector('.b'), texto: sombra.querySelector('span span'), reloj: sombra.querySelector('i') };
       document.documentElement.append(caja);
+      // Para que lo último de la página no quede tapado al llegar abajo.
+      if (document.body) document.body.style.paddingBottom = '130px';
     }
     const cambiar = (el, t) => el.textContent !== t && (el.textContent = t);
     cambiar(pie.texto, texto);
     cambiar(pie.reloj, reloj);
-    cambiar(pie.boton, accion?.texto ?? '');
-    pie.boton.hidden = !accion;
-    pie.accion = accion;
+    pie.acciones = acciones;
+    // Solo se rehacen si cambian: así no se pierde el foco ni un clic a medias.
+    if ([...pie.botones.children].map((b) => b.textContent).join('|') === acciones.map((a) => a.texto).join('|')) return;
+    pie.botones.replaceChildren(
+      ...acciones.map(({ texto: t }, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = t;
+        b.addEventListener('click', (e) => e.isTrusted && pie.acciones[i]?.hacer());
+        return b;
+      }),
+    );
   }
 
   let ultimaFase;
@@ -175,7 +186,7 @@
         'pausa_larga',
         'El CEJ lleva más de 2 minutos con «Consultar» apagado. Puedes seguir esperando, o recargar la página y escribir un código nuevo.',
         undefined,
-        { reloj, accion: { texto: 'Recargar la página', hacer: alFormulario } },
+        { reloj, acciones: [{ texto: 'Recargar la página', hacer: alFormulario }] },
       );
     }
     // Si la página dice cuánto hay que esperar, se repite tal cual.
@@ -188,7 +199,7 @@
       : 'El CEJ apaga «Consultar» un momento después de cada consulta. Escribe el código y pulsa Enter: se consultará solo en cuanto lo encienda.';
     fase('pausa', texto + espera, texto + espera, {
       reloj,
-      accion: !pedida && loEscrito() ? { texto: 'Consultar en cuanto se pueda', hacer: pedirConsulta } : undefined,
+      acciones: !pedida && loEscrito() ? [{ texto: 'Consultar en cuanto se pueda', hacer: pedirConsulta }] : [],
     });
   }
 
@@ -360,26 +371,100 @@
     return lineas.join('\n');
   }
 
-  // Al lado de cada «Descargar» el CEJ pone otro oculto, que no lleva a ningún
-  // documento: ese no se toca. Un recuadro de otra página de la lista está
-  // oculto entero, y sus enlaces sí valen.
-  const aLaVista = (el, panel) => {
-    const e = getComputedStyle(el);
-    return e.display !== 'none' && e.visibility === getComputedStyle(panel).visibility && el.ariaHidden !== 'true' && !/nid=falso/i.test(el.href ?? '');
-  };
+  // ---- El botón «Descargar» de cada movimiento --------------------------------
 
-  /// El «Descargar» que ve la persona en el recuadro del movimiento: casi
-  /// siempre un enlace; si no, el botón que haga sus veces.
-  const descarga = (panel) =>
-    $$('a.aDescarg[href], a[href*="documentoD."]', panel).find((a) => aLaVista(a, panel)) ??
-    $$('a, button, input[type=button], input[type=submit], input[type=image]', panel).find(
-      (el) => [el.textContent, el.value, el.title, el.ariaLabel, el.alt].some((t) => /^descargar/i.test(limpio(t))) && aLaVista(el, panel),
+  const BAJAR = /descarg|documentod|download/i;
+  const PULSABLE = 'a, button, input[type=button], input[type=submit], input[type=image], [onclick], [role=button]';
+  const NOMBRES = ['title', 'aria-label', 'alt', 'value', 'data-title', 'data-original-title', 'data-bs-original-title', 'class', 'id', 'onclick', 'href', 'src'];
+  const atributos = (el) => NOMBRES.map((a) => el.getAttribute(a) ?? '').join(' ');
+
+  /// El que la persona enseñó en este navegador: { selector, texto }.
+  let aprendido = null;
+  try {
+    aprendido = (await chrome.storage.local.get('boton')).boton ?? null;
+  } catch {
+    // Sin él se busca igual.
+  }
+
+  let recuadros = [];
+  /// El botón de cada recuadro, o nulo.
+  let botones = [];
+
+  /// Se ve, sin contar el propio recuadro: los de otra página de la lista están
+  /// ocultos enteros, y sus botones sí valen.
+  function aLaVista(el, panel) {
+    let raiz = panel;
+    while (raiz && !raiz.contains(el)) raiz = raiz.parentElement;
+    if (getComputedStyle(el).visibility !== getComputedStyle(raiz).visibility) return false;
+    for (let n = el; n && n !== raiz; n = n.parentElement) {
+      const e = getComputedStyle(n);
+      if (e.display === 'none' || Number(e.opacity) === 0) return false;
+    }
+    const caja = el.getClientRects()[0];
+    return !caja || (caja.right + scrollX > 0 && caja.bottom + scrollY > 0);
+  }
+
+  /// El recuadro de un botón. Si está fuera de todos, el que comparte su caja; y
+  /// si la comparten varios, el anterior, cuando [seguro].
+  function recuadroDe(el, seguro) {
+    for (let n = el; n; n = n.parentElement) {
+      if (recuadros.includes(n)) return n;
+      const dentro = recuadros.filter((p) => n.contains(p));
+      if (dentro.length === 1 && (seguro || recuadros.length > 1)) return dentro[0];
+      if (dentro.length) {
+        return seguro ? dentro.filter((p) => p.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1) ?? null : null;
+      }
+    }
+    return null;
+  }
+
+  /// Dice «Descargar» en su texto, en sus atributos o en su icono.
+  function suena(el) {
+    const t = limpio(el.textContent);
+    return (t.length < 60 && /\bdescarg(ar|ue)\b/i.test(t)) || BAJAR.test(atributos(el)) || $$('img, i, svg, span', el).some((n) => BAJAR.test(atributos(n)));
+  }
+
+  /// Busca el botón de cada recuadro, de la forma más segura a la menos. Al lado
+  /// de cada uno el CEJ pone otro oculto que no lleva a ningún documento
+  /// (nid=FALSO): los ocultos no se tocan, solo se cuentan.
+  function buscarBotones() {
+    const lista = recuadros.map(() => null);
+    let ocultos = 0;
+    const probar = (elementos, seguro) => {
+      const dudosos = [];
+      const nuevos = new Map();
+      for (const el of elementos) {
+        if (el.closest(VENTANAS) || /nid=falso/i.test(atributos(el))) continue;
+        const panel = recuadroDe(el, seguro);
+        const i = recuadros.indexOf(panel);
+        if (i < 0 || lista[i] || nuevos.has(i)) continue;
+        if (!aLaVista(el, panel)) {
+          ocultos++;
+          continue;
+        }
+        const p = el.closest(PULSABLE);
+        const boton = p && !p.contains(panel) ? p : el;
+        if (boton.ariaHidden === 'true') dudosos.push([i, boton]);
+        else nuevos.set(i, boton);
+      }
+      for (const [i, el] of [...dudosos.reverse(), ...nuevos]) lista[i] = el;
+    };
+    probar($$('a.aDescarg, [href*="documentoD" i], [onclick*="documentoD" i]'), true);
+    if (aprendido) probar($$(aprendido.selector).filter((el) => limpio(el.textContent) === aprendido.texto), true);
+    probar($$(PULSABLE).filter(suena), false);
+    probar(
+      $$('img, i, svg, span, label, b, p, div').filter((el) => {
+        const suyo = (n) => /^\W*descargar?\b.{0,25}$/i.test(limpio(n.textContent)) || BAJAR.test(atributos(n));
+        return suyo(el) && !el.querySelector(PULSABLE) && ![...el.children].some(suyo);
+      }),
+      false,
     );
+    return { lista, ocultos };
+  }
 
-  /// Lo que pide ese botón al CEJ: { url, cuerpo }. Nulo si no se reconoce.
+  /// Lo que pide ese botón al CEJ: { url, cuerpo }. Nulo si no lo dice.
   function pedido(el) {
     const propia = (url) => (url && new URL(url, location.href).origin === location.origin ? new URL(url, location.href).href : null);
-    if (!el) return null;
     // La dirección puede ir en el enlace o dentro de lo que ejecuta el botón.
     const escrita = [...el.attributes].map((a) => /[^"'()\s]*documento\w*\.html\?[^"'()\s]+/i.exec(a.value)?.[0]).find(Boolean);
     const url = propia(escrita ?? (/^https?:$/.test(el.protocol ?? '') && !/#$/.test(el.href) ? el.href : null));
@@ -393,19 +478,46 @@
     destino.search = cuerpo;
     return { url: destino.href };
   }
-  const enlace = (panel) => pedido(descarga(panel));
 
-  /// El recuadro dice «Descargar», pero no se reconoce adónde lleva.
-  const sinReconocer = (panel) => Boolean(descarga(panel)) && !enlace(panel);
+  /// Cómo están hechos los recuadros y sus botones, para corregir el complemento
+  /// si el CEJ cambia. Sin textos ni números del expediente.
+  function informe() {
+    const palabra = (t) => (t.length <= 40 && /descarg|download|detalle|archivo|documento|\bver\b/i.test(t) ? t : t ? `(${t.length} letras)` : '');
+    const direccion = (v) => v.replace(/=[^&'"\s)]+/g, '=…').replace(/(['"])(?![^'"]*\.html)[^'"]*\1/g, '$1…$1').replace(/\d{2,}/g, '…').slice(0, 120);
+    const linea = (el) => {
+      const partes = [el.tagName.toLowerCase()];
+      if (el.id) partes.push(`#${el.id.replace(/\d+/g, 'N')}`);
+      for (const c of el.classList) partes.push(`.${c}`);
+      for (const a of el.attributes) {
+        if (['id', 'class'].includes(a.name)) continue;
+        if (['href', 'src', 'onclick', 'action'].includes(a.name)) partes.push(`[${a.name}=${direccion(a.value)}]`);
+        else if (['type', 'style', 'role', 'rel', 'target', 'aria-hidden', 'data-toggle', 'disabled'].includes(a.name)) partes.push(`[${a.name}=${a.value.slice(0, 60)}]`);
+        else partes.push(`[${a.name}${BAJAR.test(a.value) ? `=${palabra(a.value)}` : ''}]`);
+      }
+      if (getComputedStyle(el).display === 'none') partes.push(' OCULTO');
+      const propio = limpio([...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.data).join(' '));
+      return `${partes.join('')} ${palabra(propio)}`.trimEnd();
+    };
+    const arbol = (el, nivel = 0) => (el.matches(VENTANAS) ? [] : [`${'  '.repeat(nivel)}${linea(el)}`, ...[...el.children].flatMap((h) => arbol(h, nivel + 1))]);
+    const fuera = $$(PULSABLE).filter((el) => !el.closest(`${esPanel}, ${VENTANAS}`));
+    const navegador = /(?:Edg|OPR|Chrome)\/\d+/.exec(navigator.userAgent)?.[0] ?? '';
+    return [
+      `Complemento ${chrome.runtime.getManifest().version} · ${navegador} · ventana de ${innerWidth} px`,
+      `Recuadros: ${recuadros.length} · con botón: ${botones.filter(Boolean).length} · ocultos: ${buscarBotones().ocultos} · marcos: ${$$('iframe').length}`,
+      ...recuadros.slice(0, 2).flatMap((p) => ['--- Recuadro', ...arbol(p.parentElement?.querySelectorAll(esPanel).length === 1 ? p.parentElement : p)]),
+      '--- Fuera de los recuadros',
+      ...fuera.map(linea),
+    ]
+      .join('\n')
+      .slice(0, 9000);
+  }
 
   const esDetalle = () => paneles().length > 0 || (/reporte de expediente/i.test(document.body?.innerText ?? '') && !resultados().length);
 
-  let recuadros = [];
   async function enviarDetalle() {
-    recuadros = paneles();
-    const movimientos = recuadros.map((p) => {
+    const movimientos = recuadros.map((p, i) => {
       const leido = pares(p);
-      return { texto: /^fecha de /im.test(leido) ? leido : textoDe(p), documento: Boolean(enlace(p)) };
+      return { texto: /^fecha de /im.test(leido) ? leido : textoDe(p), documento: Boolean(botones[i]) };
     });
     const pagina = document.body.innerText;
     const general = pares(document, esPanel);
@@ -413,12 +525,69 @@
     await avisar('detalle', {
       cabecera,
       movimientos,
-      sinReconocer: recuadros.filter(sinReconocer).length,
+      informe: informe(),
       codigo: codigosEn(cabecera)[0] ?? codigosEn(pagina)[0] ?? null,
       // Solo si no se reconocen los recuadros: se lee como texto pegado.
       pagina: movimientos.length ? '' : pagina,
     });
   }
+
+  // ---- La persona enseña cuál es el botón --------------------------------------
+
+  let aprendiendo = false;
+
+  function preguntarBoton() {
+    aprendiendo = false;
+    decir('Los movimientos ya están en Bufete. No veo ningún botón «Descargar» en esta página. ¿Tú lo ves?', {
+      acciones: [
+        { texto: 'Sí, mostrar cuál es', hacer: () => mostrarBoton() },
+        {
+          texto: 'No tiene',
+          hacer: () => {
+            decir('Listo. Los movimientos ya están en Bufete.');
+            avisar('sin_archivos');
+          },
+        },
+      ],
+    });
+  }
+
+  function mostrarBoton(antes = '') {
+    aprendiendo = true;
+    decir(`${antes}Pulsa ahora el botón «Descargar» de cualquier movimiento.`, { acciones: [{ texto: 'Cancelar', hacer: preguntarBoton }] });
+  }
+
+  /// Cómo encontrar los botones iguales a este en los demás recuadros.
+  function senaDe(el, panel) {
+    const paso = (n) =>
+      n.tagName.toLowerCase() + [...n.classList].filter((c) => !/\d{2}|^(active|focus|hover)$/.test(c)).map((c) => `.${CSS.escape(c)}`).join('');
+    const pasos = [];
+    for (let n = el; n && n !== panel && !n.contains(panel) && pasos.length < 3; n = n.parentElement) pasos.unshift(paso(n));
+    return { selector: pasos.join(' > '), texto: limpio(el.textContent) };
+  }
+
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (!aprendiendo || !e.isTrusted || pie?.caja.contains(e.target)) return;
+      const panel = recuadroDe(e.target, true);
+      const pulsado = e.target.closest(PULSABLE);
+      const el = pulsado && !(panel && pulsado.contains(panel)) ? pulsado : e.target;
+      // Pasar de página o abrir un detalle no es lo que se pidió: sigue su curso.
+      if (!panel || el === panel || el.matches('[data-toggle], [data-bs-toggle]')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      aprendido = senaDe(el, panel);
+      botones = buscarBotones().lista;
+      const i = recuadros.indexOf(panel);
+      botones[i] = el;
+      aprendiendo = false;
+      decir('Entendido. Trayendo los archivos…');
+      // Primero el que pulsó la persona.
+      avisar('botones', { indices: [i, ...botones.keys()].filter((k, n) => botones[k] && (n === 0 || k !== i)) });
+    },
+    true,
+  );
 
   // ---- Documentos ------------------------------------------------------------
 
@@ -494,23 +663,51 @@
     }
   }
 
+  /// Pulsa un botón de la página. Si el CEJ contesta con otra página, va a un
+  /// marco aparte y esta no se pierde.
+  let marco;
+  function pulsar(el) {
+    if (!marco?.isConnected) {
+      marco = document.createElement('iframe');
+      marco.name = 'bufete-descargas';
+      marco.hidden = true;
+      document.body.append(marco);
+    }
+    const destino = el.form ?? (/^https?:$/.test(el.protocol ?? '') && !/#$/.test(el.href) ? el : null);
+    const antes = destino?.target;
+    if (destino) destino.target = marco.name;
+    el.click();
+    if (destino) destino.target = antes;
+  }
+
+  /// Qué pide un botón que no lo dice: se pulsa y se mira qué empieza a bajar,
+  /// o qué página se abre.
+  async function pedirPulsando(el) {
+    if (el.disabled) throw definitivo('su botón «Descargar» está apagado en el CEJ');
+    marco?.remove();
+    await pedir({ tipo: 'vigilar', id });
+    pulsar(el);
+    const enMarco = new Promise((bien) =>
+      marco.addEventListener('load', () => {
+        const url = marco.contentWindow?.location.href;
+        if (/^https?:/.test(url)) bien(url);
+      }),
+    );
+    const url = await Promise.race([pedir({ tipo: 'vigilado', id }).then((r) => r?.url), enMarco]);
+    if (!url) throw definitivo('al pulsar «Descargar» el CEJ no entregó ningún archivo');
+    return { url };
+  }
+
+  const botonDe = (indice) => (botones[indice]?.isConnected ? botones[indice] : buscarBotones().lista[indice]);
+
   /// Pulsa «Descargar» en cada recuadro, como haría la persona: los archivos
   /// van a la carpeta de descargas del navegador.
   async function pulsarUnoAUno(indices) {
-    const marco = document.createElement('iframe');
-    marco.name = 'bufete-descargas';
-    marco.hidden = true;
-    document.body.append(marco);
     for (const [n, indice] of indices.entries()) {
       if (n) await dormir(2000);
       decir(`Descargando ${n + 1} de ${indices.length} a tu computadora… Si el navegador pregunta, permite varias descargas.`);
-      const el = descarga(recuadros[indice]);
-      // En un marco aparte: si el CEJ contesta con una página, esta no se pierde.
-      const destino = el?.form ?? el;
-      const antes = destino?.target;
-      if (destino) destino.target = marco.name;
-      el?.click();
-      if (destino) destino.target = antes;
+      const el = botonDe(indice);
+      if (el) pulsar(el);
     }
     decir('Revisa tu carpeta de descargas. Lo que haya bajado, súbelo en Bufete con «Adjuntar» en su actuado.');
   }
@@ -527,12 +724,13 @@
       if (parar) break;
       decir(`Trayendo el archivo ${n + 1} de ${indices.length}… No cierres esta ventana.`);
       try {
-        const que = recuadros[indice] && enlace(recuadros[indice]);
-        if (!que) throw new Error('el enlace ya no está');
-        const { blob, nombre } = await traer(que);
+        const el = botonDe(indice);
+        if (!el) throw new Error('el botón ya no está');
+        const { blob, nombre } = await traer(pedido(el) ?? (await pedirPulsando(el)));
         const datos = await aBase64(blob);
         if (parar) break;
         faltan.delete(indice);
+        if (aprendido) chrome.storage.local.set({ boton: aprendido }).catch(() => {});
         await avisar('documento', { indice, datos, nombre });
       } catch (e) {
         const motivo =
@@ -545,7 +743,7 @@
     if (!faltan.size) decir('Listo. Los movimientos ya están en Bufete.');
     else {
       decir(`Los movimientos ya están en Bufete. Archivos traídos: ${indices.length - faltan.size} de ${indices.length}.`, {
-        accion: { texto: 'Descargar los que faltan a mi computadora', hacer: () => pulsarUnoAUno([...faltan]) },
+        acciones: [{ texto: 'Descargar los que faltan a mi computadora', hacer: () => pulsarUnoAUno([...faltan]) }],
       });
     }
     await avisar('documentos_fin');
@@ -555,6 +753,11 @@
     if (m?.id !== id) return;
     if (m.tipo === 'documentos') descargar(m.indices);
     if (m.tipo === 'parar') parar = true;
+    if (m.tipo === 'preguntar_boton') {
+      // A lo ancho, para que se vea lo mismo que en una pestaña normal.
+      pedir({ tipo: 'ancho', id });
+      preguntarBoton();
+    }
     if (m.tipo === 'identidad') ponerIdentidad(m.datos);
   });
 
@@ -564,18 +767,32 @@
   let faltan = [];
   let parte = consulta.parte;
   let abierto = 0;
-  let quieto = 0;
+  let quieto = '';
+  let esperas = 0;
 
   async function mirar() {
     if (esDetalle()) {
-      // La página puede seguir pintando recuadros: se espera a que no cambie.
-      const n = paneles().length;
-      if (document.readyState !== 'complete' || n !== quieto) {
-        quieto = n;
+      // La página puede seguir pintando recuadros y botones: se espera a que no cambie.
+      recuadros = paneles();
+      let busqueda = buscarBotones();
+      const hay = () => busqueda.lista.some(Boolean);
+      const visto = `${document.readyState}|${recuadros.length}|${busqueda.lista.filter(Boolean).length}`;
+      const cambio = visto !== quieto;
+      quieto = visto;
+      if (document.readyState !== 'complete' || cambio || (recuadros.length && !hay() && esperas++ < 5)) {
         fase('leyendo', 'Leyendo el expediente…');
         return true;
       }
+      // El CEJ esconde partes de la página en las ventanas estrechas.
+      const ensanchar = !hay() && busqueda.ocultos > 0;
+      if (ensanchar) {
+        await pedir({ tipo: 'ancho', id });
+        await dormir(700);
+        busqueda = buscarBotones();
+      }
+      botones = busqueda.lista;
       await enviarDetalle();
+      if (ensanchar && hay()) await pedir({ tipo: 'ancho', id, volver: true });
       decir('Expediente leído. Pasando los movimientos a Bufete…');
       return false;
     }
@@ -648,7 +865,7 @@
 
     if (sinResultados) {
       fase('sin_resultados', 'Sin resultados. Vuelve al formulario, revisa la casilla «Parte» y consulta otra vez.', undefined, {
-        accion: { texto: 'Volver al formulario', hacer: alFormulario },
+        acciones: [{ texto: 'Volver al formulario', hacer: alFormulario }],
       });
       return true;
     }

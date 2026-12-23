@@ -71,7 +71,8 @@ class ResumenArchivos extends StatelessWidget {
         porTraer > 0
             ? 'Archivos en el CEJ por traer: $porTraer. Pulsa «Actualizar» para traerlos a su actuado.'
             : delCej.any((a) => a.documento == ArchivoEnCej.ninguno)
-            ? 'El CEJ no tiene archivos para descargar en este expediente.'
+            ? 'No se encontraron archivos para descargar en el CEJ. Si tú ves «Descargar», pulsa «Actualizar» y '
+                  'muéstrale el botón al complemento, o adjunta tú el archivo en su actuado.'
             : 'Aún no se han traído archivos del CEJ. Pulsa «Actualizar» y cada uno quedará en su actuado.',
         style: TextStyle(fontSize: 13, color: Tonos.of(context).tenue),
       );
@@ -110,14 +111,14 @@ class ArchivosActuado extends ConsumerWidget {
               ArchivoEnCej.ninguno => const [],
               ArchivoEnCej.pendiente => [
                 Text('Tiene un archivo en el CEJ, aún sin traer.', style: nota),
-                _Adjuntar(acto),
+                AdjuntarActuado(acto),
               ],
               ArchivoEnCej.fallido => [
                 Text(
                   'No se pudo traer su archivo del CEJ. Se pedirá otra vez al actualizar.',
                   style: nota.copyWith(color: t.aviso),
                 ),
-                _Adjuntar(acto),
+                AdjuntarActuado(acto),
               ],
               ArchivoEnCej.traido => [
                 Text('Se borró el archivo que vino del CEJ.', style: nota),
@@ -141,8 +142,8 @@ class ArchivosActuado extends ConsumerWidget {
 }
 
 /// Pone en el actuado un archivo que la persona bajó por su cuenta.
-class _Adjuntar extends ConsumerWidget {
-  const _Adjuntar(this.acto);
+class AdjuntarActuado extends ConsumerWidget {
+  const AdjuntarActuado(this.acto, {super.key});
 
   final Actuacion acto;
 

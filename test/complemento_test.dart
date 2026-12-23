@@ -35,7 +35,7 @@ void main() {
   test('versión anticuada', () {
     expect(complementoAnticuado(versionComplemento), isFalse);
     expect(complementoAnticuado(versionMinima), isFalse);
-    expect(complementoAnticuado('1.2.1'), isTrue);
+    expect(complementoAnticuado('1.3.0'), isTrue);
     expect(complementoAnticuado('0.9.9'), isTrue);
     expect(complementoAnticuado('99.0'), isFalse);
     expect([for (final v in [null, '1.2.0', versionComplemento]) abreExtensiones(v)], [false, false, true]);
