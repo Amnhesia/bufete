@@ -119,6 +119,10 @@ async function deLaApp(m, remitente) {
       if (!c || c.id !== m.id) return { error: 'La consulta ya no está abierta.' };
       await chrome.tabs.sendMessage(c.lector, { tipo: 'documentos', id: c.id, indices: m.indices });
       return { ok: true };
+    case 'parar':
+      // Lo que quedaba por descargar ya no se espera; la ventana sigue abierta.
+      if (c?.id === m.id) await chrome.tabs.sendMessage(c.lector, { tipo: 'parar', id: c.id }).catch(() => {});
+      return { ok: true };
     default:
       return { error: 'Mensaje desconocido.' };
   }
@@ -142,6 +146,10 @@ async function delCej(m, remitente) {
 
 chrome.runtime.onMessage.addListener((m, remitente, responder) => {
   if (!remitente.tab || (m?.de !== 'app' && m?.de !== 'cej')) return false;
+  if (m.de === 'cej' && m.tipo === 'espera') {
+    setTimeout(() => responder({ ok: true }), Math.min(Number(m.ms) || 0, 5000));
+    return true;
+  }
   enSerie(() => (m.de === 'app' ? deLaApp(m, remitente) : delCej(m, remitente))).then(
     responder,
     (e) => responder({ error: String(e?.message ?? e) }),

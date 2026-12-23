@@ -232,6 +232,12 @@ class _Estado extends StatelessWidget {
             ? 'El número ya está puesto en la ventana del CEJ. Escribe el código y pulsa «Consultar»: lo demás se hace solo.'
             : 'En la ventana del CEJ completa también: ${a.detalle}. Luego pulsa «Consultar».',
       ),
+      FaseCej.pausa => (Icons.hourglass_top, 'El CEJ está en pausa', a.detalle),
+      FaseCej.pausaLarga => (
+        Icons.hourglass_top,
+        'El CEJ sigue en pausa',
+        'Lleva más de 2 minutos con «Consultar» apagado. Puedes seguir esperando, o reintentar y escribir un código nuevo.',
+      ),
       FaseCej.identidad => (
         Icons.badge_outlined,
         'El CEJ pide validar tu identidad',
@@ -282,6 +288,7 @@ class _Estado extends StatelessWidget {
       FaseCej.rechazado,
       FaseCej.elegir,
       FaseCej.sinResultados,
+      FaseCej.pausaLarga,
     }.contains(a.fase);
 
     return Container(
@@ -367,7 +374,13 @@ class _Resultado extends StatelessWidget {
       children: [
         if (lista.isEmpty) const Text('No se actualizó ningún expediente.'),
         if (abierta) ...[
-          Text('La ventana del CEJ sigue abierta en este expediente.', style: TextStyle(color: t.tenue)),
+          Text(
+            lista.any((c) => c.aMano)
+                ? 'La ventana del CEJ sigue abierta en este expediente: baja ahí con «Descargar» lo que no llegó y '
+                      'súbelo en la pestaña «Archivos».'
+                : 'La ventana del CEJ sigue abierta en este expediente.',
+            style: TextStyle(color: t.tenue),
+          ),
           const SizedBox(height: 14),
         ],
         for (final (i, c) in orden.indexed) ...[if (i > 0) const Divider(height: 32), _Cambios(c)],
@@ -427,21 +440,11 @@ class _Cambios extends ConsumerWidget {
           ),
         if (c.nuevos.isNotEmpty) _Lectura(c),
         _ArchivosTraidos(c),
+        _Faltantes(c),
         const SizedBox(height: 6),
         for (final m in c.nuevos.take(30)) FilaMovimientoCej(m, nuevo: true, expedienteId: e.id),
         if (c.nuevos.length > 30)
           Text('…y ${c.nuevos.length - 30} más en el historial.', style: TextStyle(color: t.tenue)),
-        if (c.sinTraer > 0)
-          Text(
-            '${c.sinTraer == 1 ? 'Quedó 1 archivo' : 'Quedaron ${c.sinTraer} archivos'} por traer. '
-            'Pulsa «Actualizar» otra vez para seguir.',
-            style: TextStyle(color: t.aviso, fontSize: 13),
-          ),
-        for (final f in c.fallidos)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text('Sin archivo · $f', style: TextStyle(color: t.aviso, fontSize: 13)),
-          ),
       ],
     );
   }
@@ -491,7 +494,11 @@ class _ArchivosTraidos extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    [fechaCorta(m.fecha), m.acto, if (m.resolucion != null) 'Res. ${m.resolucion}'].nonNulls.join(' · '),
+                    [
+                      fechaCorta(m.fecha),
+                      m.acto,
+                      if (m.resolucion != null) 'Res. ${m.resolucion}',
+                    ].nonNulls.join(' · '),
                     style: const TextStyle(fontSize: 13),
                   ),
                   BotonVerArchivo(a),
@@ -505,6 +512,45 @@ class _ArchivosTraidos extends StatelessWidget {
                 : 'Quedan en el historial del expediente, en «Con archivo».',
             style: nota,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Los archivos que no llegaron y por qué.
+class _Faltantes extends StatelessWidget {
+  const _Faltantes(this.c);
+
+  final CambiosCej c;
+
+  @override
+  Widget build(BuildContext context) {
+    final lineas = [
+      if (c.sinReconocer > 0)
+        '${c.sinReconocer == 1 ? '1 actuado muestra' : '${c.sinReconocer} actuados muestran'} «Descargar» en el CEJ, '
+            'pero el complemento no reconoce el enlace.',
+      ...c.fallidos,
+      if (c.sinTraer > 0)
+        '${c.sinTraer == 1 ? 'Quedó 1 archivo' : 'Quedaron ${c.sinTraer} archivos'} por traer. '
+            'Pulsa «Actualizar» otra vez para seguir.',
+    ];
+    if (lineas.isEmpty) return const SizedBox.shrink();
+    final color = Tonos.of(context).aviso;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            c.aMano ? 'Archivos que no llegaron' : 'Archivos por traer',
+            style: TextStyle(fontWeight: FontWeight.w600, color: color),
+          ),
+          for (final l in lineas)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(l, style: TextStyle(color: color, fontSize: 13)),
+            ),
         ],
       ),
     );

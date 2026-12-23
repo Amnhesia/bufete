@@ -126,7 +126,8 @@ void main() {
       ..responder({'tipo': 'documentos_fin'});
     await reposo();
     expect(a.fase, FaseCej.terminado);
-    expect(canal.tipos.last, 'cerrar');
+    expect(a.sigueAbierta, isTrue, reason: 'para bajar a mano el que falló');
+    expect(canal.tipos.last, 'documentos');
 
     final c = a.resultados.single;
     expect([for (final m in c.nuevos) m.resolucion], ['TRES', null, 'UNO']);
@@ -333,6 +334,8 @@ void main() {
     final c = a.resultados.single;
     expect(c.sinTraer, 6);
     expect(c.fallidos.last, contains('3 seguidos'));
+    expect(a.sigueAbierta, isTrue);
+    expect(canal.tipos.last, 'parar', reason: 'la ventana queda abierta, pero ya no descarga');
 
     // La próxima vez, primero los que no se llegaron a pedir.
     actualizar(['e1']);
@@ -420,7 +423,7 @@ void main() {
     expect(canal.tipos, isNot(contains('cerrar')));
   });
 
-  test('«Abrir el CEJ» con archivos: abierta si terminan, cerrada si se dejan a medias', () async {
+  test('«Abrir el CEJ» con archivos: abierta también si se dejan a medias', () async {
     final a = actualizar(['e1'], dejarAbierta: true);
     canal.responder(_detalle(_e1));
     await reposo();
@@ -438,8 +441,8 @@ void main() {
     await reposo();
     expect(b.fase, FaseCej.documentos);
     b.saltar();
-    expect(b.sigueAbierta, isFalse);
-    expect(canal.tipos.last, 'cerrar');
+    expect(b.sigueAbierta, isTrue);
+    expect(canal.tipos.last, 'parar');
   });
 
   test('uno solo trae todos; en cola, como mucho quince, los más recientes', () async {
@@ -456,6 +459,37 @@ void main() {
     canal.responder(_detalle(_e1, textos: textos));
     await reposo();
     expect(canal.enviados.last['indices'], [for (var i = 0; i < 20; i++) i]);
+  });
+
+  test('la pausa del CEJ se avisa y se sigue cuando enciende el botón', () async {
+    final a = actualizar(['e1']);
+    canal.responder({'tipo': 'fase', 'fase': 'pausa', 'detalle': 'Escribe el código y pulsa Enter.'});
+    await reposo();
+    expect(a.fase, FaseCej.pausa);
+    expect(a.fase.esperaPersona, isTrue);
+    expect(a.detalle, 'Escribe el código y pulsa Enter.');
+    canal.responder({'tipo': 'fase', 'fase': 'pausa_larga'});
+    await reposo();
+    expect(a.fase, FaseCej.pausaLarga);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    expect(a.fase, FaseCej.documentos);
+  });
+
+  test('si no se reconoce el enlace de «Descargar», no se dice que no hay archivo', () async {
+    final a = actualizar(['e1']);
+    canal.responder({
+      ..._detalle(_e1),
+      'movimientos': [
+        for (final t in [_tres, _escrito, _uno]) {'texto': t, 'documento': false},
+      ],
+      'sinReconocer': 2,
+    });
+    await reposo();
+    expect(a.fase, FaseCej.terminado);
+    final c = a.resultados.single;
+    expect((c.sinReconocer, c.ofrecidos, a.sigueAbierta), (2, null, true));
+    expect((await acto('AUTO')).documento, isNull);
   });
 
   test('los datos de identidad se ponen solos si están guardados', () async {

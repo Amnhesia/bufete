@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Bufete · Consulta del CEJ",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Abre el CEJ con el expediente ya puesto y pasa a Bufete sus movimientos. El captcha lo escribe siempre la persona.",
   "minimum_chrome_version": "110",
   "icons": { "16": "icono-16.png", "48": "icono-48.png", "128": "icono-128.png" },

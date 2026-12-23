@@ -21,6 +21,13 @@ enum FaseCej {
   /// La persona tiene que escribir el código de la imagen.
   captcha,
 
+  /// El CEJ apagó «Consultar» un momento, como hace después de cada consulta.
+  /// El detalle dice qué hacer mientras tanto.
+  pausa,
+
+  /// Lleva tanto apagado que quizá haya que recargar la página.
+  pausaLarga,
+
   /// El CEJ pide el documento de quien consulta.
   identidad,
 
@@ -44,10 +51,12 @@ enum FaseCej {
 
   /// Espera algo de la persona en la ventana del CEJ.
   bool get esperaPersona =>
-      const {captcha, identidad, identidadLista, verificacion, sinResultados, elegir}.contains(this);
+      const {captcha, pausa, pausaLarga, identidad, identidadLista, verificacion, sinResultados, elegir}.contains(this);
 
   static FaseCej? desde(Object? s) => switch (s) {
     'captcha' => captcha,
+    'pausa' => pausa,
+    'pausa_larga' => pausaLarga,
     'identidad' => identidad,
     'identidad_lista' => identidadLista,
     'verificacion' => verificacion,
@@ -96,6 +105,12 @@ class CambiosCej {
 
   /// Archivos que siguen en el CEJ: no cabían en esta vez o se dejaron.
   int sinTraer = 0;
+
+  /// Actuados que dicen «Descargar» con un enlace que no se reconoce.
+  int sinReconocer = 0;
+
+  /// Hay archivos que la persona tendría que bajar por su cuenta.
+  bool get aMano => fallidos.isNotEmpty || sinReconocer > 0;
 
   bool get sinNovedades => nuevos.isEmpty && estado == null && especialista == null && documentos == 0;
 }
@@ -317,8 +332,9 @@ class ActualizadorCej extends ChangeNotifier {
     final c = _cambios;
     if (c == null || resultados.contains(c)) return;
     resultados.add(c);
-    // Con archivos a medias hay que cerrarla: seguiría descargándolos.
-    sigueAbierta = dejarAbierta && !_cerrada && _pedidos.isEmpty;
+    // Si algo no llegó, sigue abierta para que la persona lo baje ahí mismo.
+    sigueAbierta = !_cerrada && (dejarAbierta || cola.length == 1 && c.aMano);
+    if (sigueAbierta && _pedidos.isNotEmpty) canal.enviar({'tipo': 'parar', 'id': _id});
     // Sin nada que bajar, el aviso al pie del CEJ pasa a «Listo».
     if (sigueAbierta && documentosPedidos == 0) {
       canal.enviar({'tipo': 'documentos', 'id': _id, 'indices': const <int>[]});
@@ -357,7 +373,9 @@ class ActualizadorCej extends ChangeNotifier {
     _pasar(FaseCej.guardando);
     final especialista = distintoDelCej(l.especialista, e.especialista);
     final parte = (m['parte'] as String?)?.trim();
-    final conArchivo = d.conArchivo;
+    // Si algún «Descargar» no se reconoce, no se puede decir que no haya archivos.
+    final sinReconocer = (m['sinReconocer'] as num?)?.toInt() ?? 0;
+    final conArchivo = sinReconocer > 0 && (d.conArchivo?.isEmpty ?? false) ? null : d.conArchivo;
     var nuevos = const <MovimientoCej>[];
     final novedades = await conAgenda(repo, e.id, autorId: autorId, () async {
       nuevos = await repo.registrarRevisionCej(
@@ -373,14 +391,17 @@ class ActualizadorCej extends ChangeNotifier {
       );
     });
     if (_cerrado || id != _id) return;
-    final cambios = _cambios = CambiosCej(
-      e,
-      nuevos: nuevos,
-      estado: distintoDelCej(l.situacion, e.cejEstado),
-      especialista: especialista,
-      archivado: l.archivado && e.activo,
-      novedades: novedades,
-    )..ofrecidos = conArchivo?.length;
+    final cambios = _cambios =
+        CambiosCej(
+            e,
+            nuevos: nuevos,
+            estado: distintoDelCej(l.situacion, e.cejEstado),
+            especialista: especialista,
+            archivado: l.archivado && e.activo,
+            novedades: novedades,
+          )
+          ..ofrecidos = conArchivo?.length
+          ..sinReconocer = sinReconocer;
 
     // No solo los de lo nuevo: también los que quedaron pendientes otras veces.
     var faltan = const <(Actuacion, MovimientoCej)>[];

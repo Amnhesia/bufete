@@ -1,6 +1,6 @@
 // Se ejecuta en las páginas del CEJ, pero solo actúa en la ventana que abrió
 // Bufete. Pone el número del expediente, espera a que la persona escriba el
-// captcha y pulse «Consultar», y lee el detalle que devuelve la página.
+// captcha y pida la consulta, y lee el detalle que devuelve la página.
 //
 // No resuelve ni envía a ningún sitio el captcha ni otra verificación del CEJ:
 // eso lo hace la persona aquí. Si guardó en Bufete sus datos de identidad, se
@@ -15,7 +15,12 @@
   const { id, numero } = consulta;
   const CODIGO = [numero.expediente, numero.anio, numero.incidente, numero.distrito, numero.organo, numero.especialidad, numero.juzgado].join('-');
   const avisar = (tipo, datos = {}) => pedir({ tipo, id, ...datos });
-  const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Con la ventana tapada por otra, el navegador frena los relojes de la página
+  // (llega a dejarlos en uno por minuto). Los del complemento siguen a su ritmo.
+  const dormir = async (ms) => {
+    if (document.hidden && (await pedir({ tipo: 'espera', ms }))?.ok) return;
+    await new Promise((r) => setTimeout(r, ms));
+  };
   const $ = (s) => document.querySelector(s);
   const $$ = (s, raiz = document) => [...raiz.querySelectorAll(s)];
   const seVe = (el) => Boolean(el) && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -24,27 +29,41 @@
   // ---- Aviso al pie de la ventana --------------------------------------------
 
   let pie;
-  function decir(texto) {
-    if (!pie?.isConnected) {
+  /// [accion] es un botón: { texto, hacer }. [reloj], lo que va cambiando solo.
+  function decir(texto, { accion, reloj = '' } = {}) {
+    if (!pie?.caja.isConnected) {
       const caja = document.createElement('div');
       caja.id = 'bufete-aviso';
       const sombra = caja.attachShadow({ mode: 'closed' });
       sombra.innerHTML = `<style>
         div { position: fixed; inset: auto 0 0 0; z-index: 2147483647; background: #1E2530; color: #fff;
-          font: 14px/1.45 system-ui, sans-serif; padding: 10px 14px; border-top: 3px solid #7B2D35; }
+          font: 14px/1.45 system-ui, sans-serif; padding: 10px 14px; border-top: 3px solid #7B2D35;
+          display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+        p { margin: 0; flex: 1 1 320px; }
         b { font-weight: 600; margin-right: 6px; }
-      </style><div role="status"><b></b><span></span></div>`;
+        i { font-style: normal; opacity: .75; margin-left: 6px; }
+        button { font: inherit; font-weight: 600; color: #1E2530; background: #fff; border: 0; border-radius: 6px;
+          padding: 7px 14px; cursor: pointer; }
+        button:focus-visible { outline: 3px solid #E8A0A8; outline-offset: 2px; }
+        [hidden] { display: none; }
+      </style><div><p><span role="status"><b></b><span></span></span><i aria-hidden="true"></i></p><button type="button" hidden></button></div>`;
       sombra.querySelector('b').textContent = `Bufete · ${CODIGO}`;
-      pie = caja;
-      pie.span = sombra.querySelector('span');
+      const boton = sombra.querySelector('button');
+      boton.addEventListener('click', (e) => e.isTrusted && pie.accion?.hacer());
+      pie = { caja, boton, texto: sombra.querySelector('span span'), reloj: sombra.querySelector('i') };
       document.documentElement.append(caja);
     }
-    if (pie.span.textContent !== texto) pie.span.textContent = texto;
+    const cambiar = (el, t) => el.textContent !== t && (el.textContent = t);
+    cambiar(pie.texto, texto);
+    cambiar(pie.reloj, reloj);
+    cambiar(pie.boton, accion?.texto ?? '');
+    pie.boton.hidden = !accion;
+    pie.accion = accion;
   }
 
   let ultimaFase;
-  function fase(nombre, texto, detalle) {
-    decir(texto);
+  function fase(nombre, texto, detalle, pie) {
+    decir(texto, pie);
     const marca = `${nombre}|${detalle ?? ''}`;
     if (marca === ultimaFase) return;
     ultimaFase = marca;
@@ -104,6 +123,102 @@
   const seVacio = () => CASILLAS.some(([selector]) => {
     const el = $(selector);
     return el && el !== document.activeElement && !limpio(el.value);
+  });
+
+  // ---- Pausa entre consultas -------------------------------------------------
+
+  // Después de cada consulta el CEJ apaga «Consultar» un rato y lo enciende él
+  // mismo. Esa pausa se respeta: aquí solo se avisa y, si la persona ya escribió
+  // el código y pidió consultar, se pulsa cuando el CEJ lo permite.
+  const PAUSA_LARGA = 120000;
+  const consultar = () => $('#consultarExpedientes');
+  const apagado = (b) => b.matches(':disabled, .disabled, [aria-disabled="true"]') || getComputedStyle(b).pointerEvents === 'none';
+  const enPausa = () => seVe(consultar()) && apagado(consultar());
+
+  /// El código escrito y la imagen a la que responde.
+  const loEscrito = () => {
+    const codigo = limpio($('#codigoCaptcha')?.value);
+    return codigo && `${codigo}|${$('#captcha_image')?.src ?? ''}`;
+  };
+
+  let apagadoDesde = 0;
+  let estuvoEncendido = false;
+  let pedida = null;
+
+  /// Nulo si se puede consultar; si no, en qué punto de la pausa está.
+  function pausa() {
+    if (!enPausa()) {
+      estuvoEncendido ||= seVe(consultar());
+      apagadoDesde = 0;
+      return null;
+    }
+    apagadoDesde ||= Date.now();
+    const lleva = Date.now() - apagadoDesde;
+    // Recién pulsado, la página está consultando.
+    if (estuvoEncendido && lleva < 4000) return 'consultando';
+    return lleva > PAUSA_LARGA ? 'larga' : 'corta';
+  }
+
+  function pedirConsulta() {
+    pedida = loEscrito() || null;
+    if (pedida) avisarPausa('corta');
+    else $('#codigoCaptcha')?.focus();
+  }
+
+  const alFormulario = () => location.assign('/cej/forms/busquedaform.html');
+
+  function avisarPausa(estado) {
+    const lleva = Math.round((Date.now() - apagadoDesde) / 1000);
+    const reloj = `Lleva ${lleva < 60 ? '' : `${Math.floor(lleva / 60)} min `}${lleva % 60} s.`;
+    if (estado === 'larga') {
+      return fase(
+        'pausa_larga',
+        'El CEJ lleva más de 2 minutos con «Consultar» apagado. Puedes seguir esperando, o recargar la página y escribir un código nuevo.',
+        undefined,
+        { reloj, accion: { texto: 'Recargar la página', hacer: alFormulario } },
+      );
+    }
+    // Si la página dice cuánto hay que esperar, se repite tal cual.
+    const cartel = $$('p, div, span, label, td, li, strong, b, small')
+      .filter((el) => seVe(el) && /vuelva a habilitarse|nueva consulta (en|dentro|cuando)/i.test(el.innerText) && /\d/.test(el.innerText))
+      .at(-1);
+    const espera = cartel && limpio(cartel.innerText).length < 240 ? ` El CEJ dice: «${limpio(cartel.innerText)}»` : '';
+    const texto = pedida
+      ? 'Anotado: en cuanto el CEJ encienda «Consultar», se consulta solo. No recargues la página.'
+      : 'El CEJ apaga «Consultar» un momento después de cada consulta. Escribe el código y pulsa Enter: se consultará solo en cuanto lo encienda.';
+    fase('pausa', texto + espera, texto + espera, {
+      reloj,
+      accion: !pedida && loEscrito() ? { texto: 'Consultar en cuanto se pueda', hacer: pedirConsulta } : undefined,
+    });
+  }
+
+  // Con el botón apagado, Enter o un clic sobre él dejan la consulta pedida.
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (!e.isTrusted || e.key !== 'Enter' || e.target.id !== 'codigoCaptcha' || !enPausa()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pedirConsulta();
+    },
+    true,
+  );
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      const b = consultar();
+      if (!e.isTrusted || !seVe(b) || e.target.id === 'bufete-aviso' || cajaIdentidad()) return;
+      const c = b.getBoundingClientRect();
+      if (e.clientX < c.left || e.clientX > c.right || e.clientY < c.top || e.clientY > c.bottom) return;
+      // Encendido, el clic ya lo atiende la página.
+      if (apagado(b)) pedirConsulta();
+      else pedida = null;
+    },
+    true,
+  );
+  // Al volver atrás, la página reaparece como quedó: la espera empieza de nuevo.
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) [apagadoDesde, estuvoEncendido, pedida] = [0, false, null];
   });
 
   // ---- Validación de identidad del consultante -------------------------------
@@ -245,13 +360,21 @@
     return lineas.join('\n');
   }
 
+  // Al lado de cada «Descargar» el CEJ pone otro oculto, que no lleva a ningún
+  // documento: ese no se toca. Un recuadro de otra página de la lista está
+  // oculto entero, y sus enlaces sí valen.
+  const aLaVista = (el, panel) => {
+    const e = getComputedStyle(el);
+    return e.display !== 'none' && e.visibility === getComputedStyle(panel).visibility && el.ariaHidden !== 'true' && !/nid=falso/i.test(el.href ?? '');
+  };
+
   /// El enlace «Descargar» que ve la persona en el recuadro del movimiento.
-  function enlace(panel) {
-    return $$('a.aDescarg[href]', panel).find((a) => {
-      const e = getComputedStyle(a);
-      return e.display !== 'none' && e.visibility !== 'hidden' && a.ariaHidden !== 'true' && new URL(a.href, location.href).origin === location.origin;
-    });
-  }
+  const enlace = (panel) =>
+    $$('a.aDescarg[href], a[href*="documentoD."]', panel).find((a) => aLaVista(a, panel) && new URL(a.href, location.href).origin === location.origin);
+
+  /// El recuadro dice «Descargar», pero no se reconoce adónde lleva.
+  const sinReconocer = (panel) =>
+    !enlace(panel) && $$('a, button, input', panel).some((el) => /^descargar/i.test(limpio(el.textContent || el.value || el.title)) && aLaVista(el, panel));
 
   const esDetalle = () => paneles().length > 0 || (/reporte de expediente/i.test(document.body?.innerText ?? '') && !resultados().length);
 
@@ -268,6 +391,7 @@
     await avisar('detalle', {
       cabecera,
       movimientos,
+      sinReconocer: recuadros.filter(sinReconocer).length,
       codigo: codigosEn(cabecera)[0] ?? codigosEn(pagina)[0] ?? null,
       // Solo si no se reconocen los recuadros: se lee como texto pegado.
       pagina: movimientos.length ? '' : pagina,
@@ -285,8 +409,12 @@
       lector.readAsDataURL(blob);
     });
 
+  /// Un motivo que no cambia por pedirlo otra vez.
+  const definitivo = (texto) => Object.assign(new Error(texto), { definitivo: true });
+
   async function bajar(direccion, saltos = 1) {
     const r = await fetch(direccion, { credentials: 'include', signal: AbortSignal.timeout(60000) });
+    if (r.status === 403 || r.status === 429) throw definitivo(`el CEJ no dejó descargarlo (${r.status})`);
     if (!r.ok) throw new Error(`el CEJ respondió ${r.status}`);
     const blob = await r.blob();
     if (/text\/html/i.test(r.headers.get('content-type') ?? blob.type)) {
@@ -294,37 +422,63 @@
       const html = new DOMParser().parseFromString(await blob.text(), 'text/html');
       const visor = html.querySelector('iframe[src], embed[src], object[data]');
       const destino = visor && new URL(visor.getAttribute('src') ?? visor.getAttribute('data'), r.url);
-      if (!saltos || destino?.origin !== location.origin) throw new Error('el CEJ no entregó el archivo');
-      return bajar(destino.href, saltos - 1);
+      if (saltos && destino?.origin === location.origin) return bajar(destino.href, saltos - 1);
+      html.querySelectorAll('script, style, noscript').forEach((n) => n.remove());
+      const dice = limpio(html.body?.textContent || html.title).slice(0, 90);
+      throw new Error(dice ? `en vez del archivo, el CEJ respondió «${dice}»` : 'el CEJ no entregó el archivo');
     }
     if (!blob.size) throw new Error('el archivo está vacío');
-    if (blob.size > MAXIMO) throw new Error('el archivo pesa más de 25 MB');
+    if (blob.size > MAXIMO) throw definitivo('el archivo pesa más de 25 MB');
     return blob;
   }
 
+  /// Un fallo suelto suele ser pasajero: se pide una vez más.
+  async function traer(direccion) {
+    try {
+      return await bajar(direccion);
+    } catch (e) {
+      if (e.definitivo) throw e;
+      await dormir(2500);
+      return bajar(direccion);
+    }
+  }
+
   let descargando = false;
+  let parar = false;
   async function descargar(indices) {
     if (descargando) return;
     descargando = true;
+    parar = false;
+    let traidos = 0;
     for (const [n, indice] of indices.entries()) {
-      decir(`Trayendo el documento ${n + 1} de ${indices.length}…`);
+      if (n) await dormir(1000);
+      if (parar) break;
+      decir(`Trayendo el archivo ${n + 1} de ${indices.length}… No cierres esta ventana.`);
       try {
         const a = recuadros[indice] && enlace(recuadros[indice]);
         if (!a) throw new Error('el enlace ya no está');
-        await avisar('documento', { indice, datos: await aBase64(await bajar(a.href)) });
+        const datos = await aBase64(await traer(a.href));
+        if (parar) break;
+        traidos++;
+        await avisar('documento', { indice, datos });
       } catch (e) {
-        await avisar('documento', { indice, error: String(e?.message ?? e) });
+        const lento = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+        await avisar('documento', { indice, error: lento ? 'el CEJ tardó demasiado' : String(e?.message ?? e) });
       }
-      if (n < indices.length - 1) await dormir(1000);
     }
     descargando = false;
-    decir('Listo. Los movimientos ya están en Bufete.');
+    decir(
+      traidos === indices.length
+        ? 'Listo. Los movimientos ya están en Bufete.'
+        : `Los movimientos ya están en Bufete. Archivos traídos: ${traidos} de ${indices.length}. Los demás puedes bajarlos aquí con «Descargar».`,
+    );
     await avisar('documentos_fin');
   }
 
   chrome.runtime.onMessage.addListener((m) => {
     if (m?.id !== id) return;
     if (m.tipo === 'documentos') descargar(m.indices);
+    if (m.tipo === 'parar') parar = true;
     if (m.tipo === 'identidad') ponerIdentidad(m.datos);
   });
 
@@ -394,8 +548,20 @@
         parte = actual;
         await avisar('parte', { parte: actual.slice(0, 80) });
       }
-      if (sinResultados) {
-        fase('sin_resultados', 'Sin resultados. Revisa la casilla «Parte» (los dos apellidos o la razón social) y vuelve a consultar.');
+      const espera = pausa();
+      // Con otro código u otra imagen, lo pedido ya no vale.
+      if (pedida && pedida !== loEscrito()) pedida = null;
+      if (!espera && pedida) {
+        pedida = null;
+        decir('Consultando al CEJ…');
+        consultar().click();
+      } else if (espera === 'consultando') {
+        decir('Consultando al CEJ…');
+      } else if (espera && (pedida || !sinResultados)) {
+        avisarPausa(espera);
+      } else if (sinResultados) {
+        const luego = espera ? 'y vuelve a consultar en un momento, cuando el CEJ encienda «Consultar».' : 'y vuelve a consultar.';
+        fase('sin_resultados', `Sin resultados. Revisa la casilla «Parte» (los dos apellidos o la razón social) ${luego}`);
       } else if (faltan.length) {
         fase('captcha', `Completa ${faltan.join(', ')}, escribe el código de la imagen y pulsa «Consultar».`, faltan.join(', '));
       } else {
@@ -405,7 +571,9 @@
     }
 
     if (sinResultados) {
-      fase('sin_resultados', 'Sin resultados. Vuelve atrás, revisa la casilla «Parte» y consulta otra vez.');
+      fase('sin_resultados', 'Sin resultados. Vuelve al formulario, revisa la casilla «Parte» y consulta otra vez.', undefined, {
+        accion: { texto: 'Volver al formulario', hacer: alFormulario },
+      });
       return true;
     }
     if (/\b403\b|forbidden|acceso denegado|access denied/i.test(`${document.title} ${document.body?.innerText.slice(0, 400) ?? ''}`)) {
