@@ -89,10 +89,10 @@ class CambiosCej {
   /// Documentos que no se pudieron traer, con el motivo.
   final List<String> fallidos = [];
 
-  /// Documentos nuevos que quedaron fuera por pasar del máximo.
+  /// Archivos que siguen en el CEJ: no cabían en esta vez o se dejaron.
   int sinTraer = 0;
 
-  bool get sinNovedades => nuevos.isEmpty && estado == null && especialista == null;
+  bool get sinNovedades => nuevos.isEmpty && estado == null && especialista == null && documentos == 0;
 }
 
 /// Extensión según el contenido: el CEJ no siempre dice qué archivo entrega.
@@ -108,22 +108,12 @@ String? extensionPorContenido(Uint8List b) {
   return null;
 }
 
-/// «2026-12-15 Res. TRES AUTO.pdf».
-String nombreDocumentoCej(MovimientoCej m, String extension) {
-  final res = m.resolucion;
-  final nombre = [
-    m.fecha.toIso8601String().substring(0, 10),
-    if (res != null) res.toLowerCase().startsWith('res') ? res : 'Res. $res',
-    m.acto ?? 'Documento',
-  ].join(' ');
-  return '${nombre.length > 120 ? nombre.substring(0, 120).trimRight() : nombre}.$extension';
-}
-
 /// Actualiza desde el CEJ uno o varios expedientes, de uno en uno.
 ///
 /// Por cada uno, el complemento abre el CEJ con el número puesto, la persona
 /// escribe el captcha y la página entrega el detalle. Aquí se registra lo
-/// nuevo, se guardan sus documentos y se pasa al siguiente.
+/// nuevo, se pone en cada actuado el archivo que le falte y se pasa al
+/// siguiente.
 class ActualizadorCej extends ChangeNotifier {
   ActualizadorCej({
     required this.canal,
@@ -136,8 +126,13 @@ class ActualizadorCej extends ChangeNotifier {
     this.alGuardar,
   }) : assert(cola.isNotEmpty);
 
-  /// Documentos que se traen como mucho por expediente en cada actualización.
-  static const maximoDocumentos = 15;
+  /// Archivos que se traen como mucho de una vez: al actualizar un solo
+  /// expediente y, por cada uno, al actualizar varios. Los demás siguen
+  /// anotados como pendientes y se piden la próxima vez.
+  static const maximoDocumentos = 60, maximoEnCola = 15;
+
+  /// Si fallan tantos seguidos, el CEJ dejó de entregarlos: no se insiste.
+  static const _fallosSeguidos = 3;
 
   final CanalCej canal;
   final Repositorio repo;
@@ -153,8 +148,10 @@ class ActualizadorCej extends ChangeNotifier {
   /// Avisa de que un expediente quedó guardado.
   final void Function(Expediente e)? alGuardar;
 
-  /// Guardar también los archivos de las resoluciones nuevas.
+  /// Traer también los archivos que falten en los actuados.
   bool conDocumentos;
+
+  int get maximo => cola.length == 1 ? maximoDocumentos : maximoEnCola;
 
   int _indice = 0;
   int get indice => _indice;
@@ -176,7 +173,8 @@ class ActualizadorCej extends ChangeNotifier {
   Future<void> _trabajo = Future.value();
   Timer? _espera;
   CambiosCej? _cambios;
-  Map<int, MovimientoCej> _pedidos = {};
+  Map<int, (Actuacion, MovimientoCej)> _pedidos = {};
+  int _seguidos = 0;
 
   void iniciar() {
     _escucha ??= canal.mensajes.listen((m) {
@@ -189,15 +187,9 @@ class ActualizadorCej extends ChangeNotifier {
   /// Vuelve a abrir el expediente actual.
   void reintentar() => _consultar();
 
-  /// Pasa al siguiente. Si el actual ya se leyó, solo se dejan sus documentos.
-  void saltar() {
-    if (_cambios case final c?) {
-      if (_pedidos.isNotEmpty) c.fallidos.add('Se dejaron ${_pedidos.length} documentos sin traer.');
-      _terminarActual();
-    } else {
-      _siguiente();
-    }
-  }
+  /// Pasa al siguiente. Si el actual ya se leyó, solo se dejan los archivos
+  /// que faltan.
+  void saltar() => _cambios == null ? _siguiente() : _terminarActual();
 
   /// Escribe el documento guardado en la ventana del CEJ que lo pide.
   void ponerIdentidad() {
@@ -229,6 +221,7 @@ class ActualizadorCej extends ChangeNotifier {
     _cambios = null;
     _pedidos = {};
     documentosPedidos = 0;
+    _seguidos = 0;
     if (n == null) {
       _id = null;
       return _pasar(FaseCej.detenido, 'El expediente no tiene un número del CEJ válido.');
@@ -282,9 +275,8 @@ class ActualizadorCej extends ChangeNotifier {
         case 'documentos_fin':
           _terminarActual();
         case 'cerrada':
-          // Lo leído ya está guardado: solo faltaban documentos.
-          if (_cambios case final c?) {
-            if (_pedidos.isNotEmpty) c.fallidos.add('Se cerró la ventana antes de traer ${_pedidos.length}.');
+          // Lo leído ya está guardado: solo faltaban archivos.
+          if (_cambios != null) {
             _terminarActual();
           } else {
             _pasar(FaseCej.detenido, 'Se cerró la ventana del CEJ antes de terminar.');
@@ -308,6 +300,7 @@ class ActualizadorCej extends ChangeNotifier {
     final c = _cambios;
     if (c == null || resultados.contains(c)) return;
     resultados.add(c);
+    c.sinTraer += _pedidos.length;
     _pedidos = {};
     _siguiente();
   }
@@ -341,11 +334,16 @@ class ActualizadorCej extends ChangeNotifier {
     _pasar(FaseCej.guardando);
     final especialista = distintoDelCej(l.especialista, e.especialista);
     final parte = (m['parte'] as String?)?.trim();
+    final ofrecidos = [
+      for (final m in l.movimientos)
+        if (d.documentoDe(m) != null) m,
+    ];
     var nuevos = const <MovimientoCej>[];
     final novedades = await conAgenda(repo, e.id, autorId: autorId, () async {
       nuevos = await repo.registrarRevisionCej(
         e,
         movimientos: l.movimientos,
+        conArchivo: {for (final m in ofrecidos) m.clave},
         estado: l.situacion,
         especialista: especialista,
         // El nombre que escribió el estudio se respeta; solo se completa si falta.
@@ -363,15 +361,19 @@ class ActualizadorCej extends ChangeNotifier {
       archivado: l.archivado && e.activo,
       novedades: novedades,
     );
-    alGuardar?.call(e);
 
-    final conArchivo = {
-      if (conDocumentos)
-        for (final m in nuevos) ?d.documentoDe(m): m,
-    };
-    if (conArchivo.isEmpty) return _terminarActual();
-    _pedidos = Map.fromEntries(conArchivo.entries.take(maximoDocumentos));
-    cambios.sinTraer = conArchivo.length - _pedidos.length;
+    // No solo los de lo nuevo: también los que quedaron pendientes otras veces.
+    var faltan = const <(Actuacion, MovimientoCej)>[];
+    try {
+      faltan = await repo.archivosPorTraer(e.id, ofrecidos);
+    } on ErrorDatos catch (error) {
+      cambios.fallidos.add(error.mensaje);
+    }
+    if (_cerrado || id != _id) return;
+    alGuardar?.call(e);
+    if (!conDocumentos || faltan.isEmpty) return _terminarActual();
+    _pedidos = {for (final f in faltan.take(maximo)) d.documentoDe(f.$2)!: f};
+    cambios.sinTraer = faltan.length - _pedidos.length;
     documentosPedidos = _pedidos.length;
     _pasar(FaseCej.documentos);
     canal.enviar({
@@ -383,8 +385,9 @@ class ActualizadorCej extends ChangeNotifier {
 
   Future<void> _guardarDocumento(Map<Object?, Object?> m) async {
     final cambios = _cambios;
-    final mov = _pedidos.remove((m['indice'] as num?)?.toInt());
-    if (cambios == null || mov == null) return;
+    final pedido = _pedidos.remove((m['indice'] as num?)?.toInt());
+    if (cambios == null || pedido == null) return;
+    final (acto, mov) = pedido;
     try {
       final datos = m['datos'] as String?;
       if (datos == null) throw ErrorDatos('${m['error'] ?? 'el CEJ no entregó el archivo'}');
@@ -398,25 +401,40 @@ class ActualizadorCej extends ChangeNotifier {
         categoria: mov.esEscrito ? CategoriaArchivo.escrito : CategoriaArchivo.resolucion,
         fecha: mov.fecha,
         notas: mov.sumilla,
+        actuacionId: acto.id,
       );
       cambios.documentos++;
+      _seguidos = 0;
+      // Si esto falla, la próxima vez se ve que el actuado ya tiene su archivo.
+      await repo.marcarArchivoCej(acto.id, ArchivoEnCej.traido).catchError((Object _) {});
       alGuardar?.call(cambios.expediente);
     } catch (e) {
+      _seguidos++;
       cambios.fallidos.add(
         '${nombreDocumentoCej(mov, '').replaceFirst(RegExp(r'\.$'), '')}: '
         '${e is ErrorDatos ? e.mensaje : 'no se pudo guardar'}',
       );
+      await repo.marcarArchivoCej(acto.id, ArchivoEnCej.fallido).catchError((Object _) {});
+      if (_seguidos >= _fallosSeguidos && _pedidos.isNotEmpty) {
+        cambios.fallidos.add('Fallaron $_seguidos seguidos y no se pidieron más.');
+        return _terminarActual();
+      }
     }
-    _pasar(FaseCej.documentos);
+    // Pudo dejarse mientras se guardaba este.
+    if (resultados.contains(cambios)) {
+      if (!_cerrado) notifyListeners();
+    } else {
+      _pasar(FaseCej.documentos);
+    }
   }
 }
 
-/// Una frase con lo que cambió: «3 movimientos nuevos · 2 documentos».
+/// Una frase con lo que cambió: «3 movimientos nuevos · 2 archivos».
 String resumenCej(CambiosCej c) => [
   switch (c.nuevos.length) {
     0 => 'Sin movimientos nuevos',
     1 => '1 movimiento nuevo',
     final n => '$n movimientos nuevos',
   },
-  if (c.documentos > 0) c.documentos == 1 ? '1 documento' : '${c.documentos} documentos',
+  if (c.documentos > 0) c.documentos == 1 ? '1 archivo' : '${c.documentos} archivos',
 ].join(' · ');

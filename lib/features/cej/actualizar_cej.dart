@@ -119,6 +119,9 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: terminado
                           ? [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar'))]
+                          : _a.fase == FaseCej.documentos
+                          // Los movimientos ya están guardados: no hay nada que cancelar.
+                          ? [OutlinedButton(onPressed: _a.saltar, child: const Text('Dejar los que faltan'))]
                           : [
                               TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
                               if (varios) ...[
@@ -159,8 +162,11 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
             ref.read(prefsProvider).setBool(_claveDocumentos, v!);
             setState(() => _a.conDocumentos = v);
           },
-          title: const Text('Guardar también los archivos de las resoluciones nuevas'),
-          subtitle: const Text('Hasta ${ActualizadorCej.maximoDocumentos} por expediente, los más recientes.'),
+          title: const Text('Traer también los archivos que falten'),
+          subtitle: Text(
+            'Cada uno queda en su actuado, también en los que ya estaban registrados. '
+            'Hasta ${_a.maximo} por expediente cada vez.',
+          ),
         ),
         if (_a.resultados.isNotEmpty) ...[
           const Divider(height: 28),
@@ -313,7 +319,8 @@ class _Estado extends StatelessWidget {
     );
   }
 
-  String _avance() => '${a.documentosTraidos} de ${a.documentosPedidos}';
+  String _avance() =>
+      '${a.documentosTraidos} de ${a.documentosPedidos}. No cierres la ventana del CEJ hasta que termine.';
 }
 
 class _Resultado extends StatelessWidget {
@@ -359,7 +366,7 @@ class _Cambios extends ConsumerWidget {
       children: [
         Text('${e.referencia} · ${e.titulo}', style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 2),
-        Text(resumenCej(c), style: TextStyle(color: c.nuevos.isEmpty ? t.tenue : t.ok)),
+        Text(resumenCej(c), style: TextStyle(color: c.nuevos.isEmpty && c.documentos == 0 ? t.tenue : t.ok)),
         if (c.estado != null) _Cambio('Estado', e.cejEstado, c.estado!),
         if (c.especialista != null) _Cambio('Especialista', e.especialista, c.especialista!),
         if (c.archivado && (guardado?.activo ?? false))
@@ -393,8 +400,9 @@ class _Cambios extends ConsumerWidget {
           Text('…y ${c.nuevos.length - 30} más en el historial.', style: TextStyle(color: t.tenue)),
         if (c.sinTraer > 0)
           Text(
-            'Quedaron ${c.sinTraer} archivos más antiguos sin traer: están en el CEJ.',
-            style: TextStyle(color: t.tenue, fontSize: 13),
+            '${c.sinTraer == 1 ? 'Quedó 1 archivo' : 'Quedaron ${c.sinTraer} archivos'} por traer. '
+            'Pulsa «Actualizar» otra vez para seguir.',
+            style: TextStyle(color: t.aviso, fontSize: 13),
           ),
         for (final f in c.fallidos)
           Padding(
@@ -434,10 +442,7 @@ class _Lectura extends ConsumerWidget {
           const SizedBox(height: 2),
           Text(ultimo.explicacion, style: const TextStyle(fontSize: 13.5)),
           PasosBreves(e.id),
-          if (a.posicion == null || a.posicionDeducida != null) ...[
-            const SizedBox(height: 12),
-            PreguntaPosicion(e, a),
-          ],
+          if (a.posicion == null || a.posicionDeducida != null) ...[const SizedBox(height: 12), PreguntaPosicion(e, a)],
           if (agenda != null || c.novedades.error != null) ...[
             const SizedBox(height: 12),
             Text(

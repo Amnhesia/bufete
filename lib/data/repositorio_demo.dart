@@ -275,6 +275,12 @@ class RepositorioDemo extends Repositorio {
         _tablas[t]?.removeWhere((_, f) => f['expediente_id'] == id);
       }
     }
+    if (tabla == T.actuaciones) {
+      // El archivo se queda en el expediente, sin actuado.
+      for (final a in _tablas[T.archivos]?.values ?? const <Map<String, dynamic>>[]) {
+        if (a['actuacion_id'] == id) a['actuacion_id'] = null;
+      }
+    }
     _tablas[tabla]?.remove(id);
     await _persistir();
   }

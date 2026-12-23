@@ -59,6 +59,7 @@ Uint8List copiaExcel(DatosCopia d, {DateTime? fecha}) {
   final usuarios = {for (final u in d.usuarios) u.id: u.nombre};
   String? exp(String? id) => id == null ? null : expedientes[id]?.referencia;
   String? usuario(String? id) => id == null ? null : usuarios[id];
+  final actos = {for (final a in d.actuaciones) a.id: a.texto};
 
   const texto = FormatoCelda.texto;
   const largo = FormatoCelda.largo;
@@ -136,12 +137,12 @@ Uint8List copiaExcel(DatosCopia d, {DateTime? fecha}) {
     HojaXlsx('Archivos', [
       col('Expediente'), col('Nombre'), col('Tipo de documento'), col('Fecha del documento', fechaC),
       col('Tamaño (KB)', FormatoCelda.entero), col('Subido', fechaHora), col('Subido por'),
-      col('Compartido con el cliente'), col('Notas', largo, 40),
+      col('Compartido con el cliente'), col('Notas', largo, 40), col('Actuado', largo, 50),
     ], [
       for (final a in d.archivos)
         [
           exp(a.expedienteId), a.nombre, a.categoria.etiqueta, a.fecha, (a.tamano / 1024).ceil(), a.creado.toLocal(),
-          usuario(a.subidoPor), a.compartido, a.notas,
+          usuario(a.subidoPor), a.compartido, a.notas, actos[a.actuacionId],
         ],
     ]),
     HojaXlsx('Usuarios', [

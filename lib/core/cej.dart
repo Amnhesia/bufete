@@ -158,9 +158,12 @@ class MovimientoCej {
   /// después, cuando el juzgado lo provee, y el escrito sigue siendo el mismo.
   String get clave => _huella(esEscrito ? null : resolucion);
 
-  /// Si ya está entre las [claves] registradas.
-  bool registradoEn(Set<String> claves) =>
-      claves.contains(clave) || (esEscrito && resolucion != null && claves.contains(_huella(resolucion)));
+  /// Las claves con las que pudo registrarse: la de ahora y la que tenía un
+  /// escrito cuando su número de resolución sí contaba.
+  List<String> get claves => [clave, if (esEscrito && resolucion != null) _huella(resolucion)];
+
+  /// Si ya está entre las claves [registradas].
+  bool registradoEn(Set<String> registradas) => claves.any(registradas.contains);
 
   String _huella(String? resolucion) {
     final base = [
@@ -185,6 +188,25 @@ class MovimientoCej {
     final r = cuerpo.isEmpty ? cabeza : '$cabeza — $cuerpo';
     return fojas == null ? r : '$r (fojas $fojas)';
   }
+}
+
+/// «2026-12-15 Res. TRES AUTO.pdf».
+String nombreDocumentoCej(MovimientoCej m, String extension) => '${_nombreDocumento(m, m.resolucion)}.$extension';
+
+/// Los nombres, sin extensión, con los que pudo guardarse el archivo de [m]:
+/// el CEJ numera un escrito cuando el juzgado lo provee.
+Set<String> nombresDocumentoCej(MovimientoCej m) => {
+      _nombreDocumento(m, m.resolucion),
+      if (m.esEscrito) _nombreDocumento(m, null),
+    };
+
+String _nombreDocumento(MovimientoCej m, String? res) {
+  final nombre = [
+    m.fecha.toIso8601String().substring(0, 10),
+    if (res != null) res.toLowerCase().startsWith('res') ? res : 'Res. $res',
+    m.acto ?? 'Documento',
+  ].join(' ');
+  return nombre.length > 120 ? nombre.substring(0, 120).trimRight() : nombre;
 }
 
 /// «ARCHIVO DEFINITIVO», «CONCLUIDO»…
@@ -414,7 +436,15 @@ DetalleCej leerDetalleCej({required String cabecera, List<BloqueCej> bloques = c
   final movimientos = <MovimientoCej>[];
   for (final (i, b) in bloques.indexed) {
     final m = leerTextoCej(b.texto).movimientos.firstOrNull;
-    if (m == null || origen.containsKey(m.clave)) continue;
+    if (m == null) continue;
+    if (origen[m.clave] case final previo?) {
+      // El mismo movimiento repetido: vale el recuadro que trae el archivo.
+      if (b.documento && !conDocumento.contains(previo)) {
+        origen[m.clave] = i;
+        conDocumento.add(i);
+      }
+      continue;
+    }
     origen[m.clave] = i;
     if (b.documento) conDocumento.add(i);
     movimientos.add(m);

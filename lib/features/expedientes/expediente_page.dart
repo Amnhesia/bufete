@@ -13,6 +13,7 @@ import '../calendario/plazo_tile.dart';
 import '../cej/actualizar_cej.dart';
 import '../horas/horas_form.dart';
 import 'analisis_panel.dart';
+import 'archivos_actuado.dart';
 import 'archivos_tab.dart';
 import 'cej_panel.dart';
 import 'enlace_cliente.dart';
@@ -456,6 +457,7 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
                           if (a.visibleCliente) Etiqueta('Lo ve el cliente', color: t.ok),
                         ]),
                         LineaLectura(widget.e, a),
+                        ArchivosActuado(a),
                       ]),
                     ),
                   ),
@@ -475,6 +477,8 @@ class _ActuacionesState extends ConsumerState<_Actuaciones> {
                       if (!context.mounted) return;
                       await intentar(context, () => ref.read(repoProvider).eliminarActuacion(a.id));
                       ref.invalidate(actuacionesProvider(widget.e.id));
+                      // Su archivo, si tenía, queda suelto en el expediente.
+                      ref.invalidate(archivosProvider);
                       ref.invalidate(actividadProvider);
                     },
                     icon: const Icon(Icons.close),

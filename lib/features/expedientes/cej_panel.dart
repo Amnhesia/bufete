@@ -54,6 +54,7 @@ class PanelCej extends ConsumerWidget {
     final revision = e.cejRevisado == null
         ? 'Aún no se ha revisado en el CEJ.'
         : 'Última revisión: ${revisionCej(e)} (${fechaCorta(e.cejRevisado!.toLocal())}).';
+    final faltan = (ref.watch(actuacionesProvider(e.id)).value ?? const <Actuacion>[]).where((a) => a.faltaArchivo).length;
 
     return Seccion(
       titulo: 'Consulta de expedientes judiciales (CEJ)',
@@ -63,6 +64,15 @@ class PanelCej extends ConsumerWidget {
           Text(revision, style: TextStyle(color: pendiente ? t.aviso : null)),
           if (e.cejEstado != null) Etiqueta(e.cejEstado!, color: t.tenue),
         ]),
+        if (faltan > 0) ...[
+          const SizedBox(height: 8),
+          Text(
+            faltan == 1
+                ? 'Falta traer el archivo de 1 actuado. Pulsa «Actualizar».'
+                : 'Falta traer los archivos de $faltan actuados. Pulsa «Actualizar».',
+            style: TextStyle(color: t.aviso),
+          ),
+        ],
         const SizedBox(height: 14),
         Wrap(spacing: 18, runSpacing: 10, children: [
           for (final (etiqueta, valor) in [
@@ -99,7 +109,8 @@ class PanelCej extends ConsumerWidget {
         const SizedBox(height: 10),
         Text(
           '«Actualizar» abre el CEJ al costado con el número puesto: escribes el código de la imagen y lo nuevo '
-          '(estado, especialista, escritos, resoluciones y sus archivos) queda en el expediente. '
+          '(estado, especialista, escritos y resoluciones) queda en el expediente, con el archivo de cada actuado '
+          'que el CEJ deje descargar. '
           'También puedes copiar el detalle del CEJ (Ctrl+A) y pegarlo. Lo repetido se ignora.',
           style: TextStyle(color: t.tenue, fontSize: 12),
         ),

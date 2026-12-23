@@ -435,6 +435,20 @@ class Plazo {
       });
 }
 
+/// El archivo que el CEJ ofrece en un actuado.
+enum ArchivoEnCej {
+  /// Está en el CEJ y aún no se ha traído.
+  pendiente,
+
+  /// Se pidió y no se pudo traer. Se vuelve a pedir al actualizar.
+  fallido,
+
+  /// Ya se trajo. Si el estudio lo borra, no se vuelve a pedir solo.
+  traido;
+
+  static ArchivoEnCej? desde(String? s) => values.where((v) => v.name == s).firstOrNull;
+}
+
 class Actuacion {
   const Actuacion({
     required this.id,
@@ -447,6 +461,7 @@ class Actuacion {
     this.clave,
     this.notificado,
     this.casilla = false,
+    this.documento,
   });
 
   final String id;
@@ -471,7 +486,12 @@ class Actuacion {
   /// Llegó por casilla electrónica: [notificado] es el día en que ingresó.
   final bool casilla;
 
+  /// Nulo si el CEJ no ofrece archivo, o no se sabe.
+  final ArchivoEnCej? documento;
+
   bool get delCej => origen == 'cej';
+
+  bool get faltaArchivo => documento == ArchivoEnCej.pendiente || documento == ArchivoEnCej.fallido;
 
   factory Actuacion.fromMap(Map<String, dynamic> m) => Actuacion(
         id: m['id'] as String,
@@ -484,6 +504,7 @@ class Actuacion {
         clave: _texto(m['clave']),
         notificado: _fechaOpt(m['notificado']),
         casilla: m['casilla'] as bool? ?? false,
+        documento: ArchivoEnCej.desde(m['documento'] as String?),
       );
 
   Map<String, dynamic> toMap() => {
@@ -497,10 +518,14 @@ class Actuacion {
         'clave': clave,
         'notificado': notificado?.toIso8601String().substring(0, 10),
         'casilla': casilla,
+        'documento': documento?.name,
       };
 
-  Actuacion copyWith({bool? visibleCliente}) =>
-      Actuacion.fromMap({...toMap(), 'visible_cliente': visibleCliente ?? this.visibleCliente});
+  Actuacion copyWith({bool? visibleCliente, ArchivoEnCej? documento}) => Actuacion.fromMap({
+        ...toMap(),
+        'visible_cliente': visibleCliente ?? this.visibleCliente,
+        'documento': (documento ?? this.documento)?.name,
+      });
 
   /// Con la fecha de notificación confirmada, o sin ella si [dia] es nulo.
   Actuacion conNotificacion(DateTime? dia, {bool casilla = false}) => Actuacion.fromMap({
@@ -557,6 +582,7 @@ class Archivo {
     this.notas,
     this.compartido = false,
     this.subidoPor,
+    this.actuacionId,
   });
 
   final String id;
@@ -582,6 +608,9 @@ class Archivo {
   final bool compartido;
   final String? subidoPor;
 
+  /// El actuado al que pertenece, si vino con él del CEJ.
+  final String? actuacionId;
+
   factory Archivo.fromMap(Map<String, dynamic> m) => Archivo(
         id: m['id'] as String,
         expedienteId: m['expediente_id'] as String,
@@ -595,6 +624,7 @@ class Archivo {
         notas: _texto(m['notas']),
         compartido: m['compartido'] as bool? ?? false,
         subidoPor: m['subido_por'] as String?,
+        actuacionId: m['actuacion_id'] as String?,
       );
 
   Map<String, dynamic> toMap() => {
@@ -610,6 +640,7 @@ class Archivo {
         'notas': notas,
         'compartido': compartido,
         'subido_por': subidoPor,
+        'actuacion_id': actuacionId,
       };
 
   Archivo copyWith({
@@ -619,6 +650,7 @@ class Archivo {
     bool quitarFecha = false,
     String? notas,
     bool? compartido,
+    String? actuacionId,
   }) =>
       Archivo.fromMap({
         ...toMap(),
@@ -627,6 +659,7 @@ class Archivo {
         if (fecha != null || quitarFecha) 'fecha': fecha?.toIso8601String().substring(0, 10),
         'notas': ?notas,
         'compartido': ?compartido,
+        'actuacion_id': ?actuacionId,
       });
 }
 

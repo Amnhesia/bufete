@@ -48,6 +48,11 @@ Map<String, Object?> _detalle(
   'parte': 'INVERSIONES SANTA ROSA',
 };
 
+const _e1 = '04127-2026-0-1801-JR-CI-05';
+
+String _decreto(int i) =>
+    'Fecha de Resolución:\t${'$i'.padLeft(2, '0')}/11/2026\nResolución:\t$i\nActo:\tDECRETO\nSumilla:\tN $i';
+
 final _pdf = base64Encode(utf8.encode('%PDF-1.4 prueba'));
 
 void main() {
@@ -67,6 +72,8 @@ void main() {
 
   Expediente exp(String id) => todos.firstWhere((e) => e.id == id);
   Future<Expediente> guardado(String id) async => (await repo.expedientes()).firstWhere((e) => e.id == id);
+  Future<Actuacion> acto(String parte) async =>
+      (await repo.actuaciones('e1')).firstWhere((a) => a.delCej && a.texto.contains(parte));
   Future<void> reposo() => Future<void>.delayed(const Duration(milliseconds: 60));
 
   ActualizadorCej actualizar(List<String> ids, {bool conDocumentos = true, IdentidadCej? Function()? identidad}) {
@@ -133,22 +140,171 @@ void main() {
     expect(archivo.nombre, '2026-12-15 Res. TRES AUTO.pdf');
     expect(archivo.categoria, CategoriaArchivo.resolucion);
     expect(utf8.decode(await repo.descargarArchivo(archivo)), startsWith('%PDF'));
+    final tres = await acto('TRES'), uno = await acto('UNO');
+    expect(archivo.actuacionId, tres.id, reason: 'el archivo queda en su actuado');
+    expect([tres.documento, uno.documento], [ArchivoEnCej.traido, ArchivoEnCej.fallido]);
+    expect((await acto('ESCRITO')).documento, isNull, reason: 'el CEJ no ofrece archivo');
   });
 
-  test('la segunda vez no repite nada ni vuelve a pedir archivos', () async {
-    actualizar(['e1'], conDocumentos: false);
-    canal.responder(_detalle('04127-2026-0-1801-JR-CI-05'));
+  test('la segunda vez solo pide lo que falló', () async {
+    actualizar(['e1']);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    canal
+      ..responder({'tipo': 'documento', 'indice': 0, 'datos': _pdf})
+      ..responder({'tipo': 'documento', 'indice': 2, 'error': 'el CEJ respondió 500'})
+      ..responder({'tipo': 'documentos_fin'});
     await reposo();
     final n = (await repo.actuaciones('e1')).length;
-    todos = await repo.expedientes();
 
     final b = actualizar(['e1']);
-    canal.responder(_detalle('04127-2026-0-1801-JR-CI-05'));
+    canal.responder(_detalle(_e1));
+    await reposo();
+    expect(canal.enviados.last['indices'], [2]);
+    canal
+      ..responder({'tipo': 'documento', 'indice': 2, 'datos': _pdf})
+      ..responder({'tipo': 'documentos_fin'});
+    await reposo();
+    expect(b.resultados.single.nuevos, isEmpty);
+    expect(b.resultados.single.documentos, 1);
+    expect((await acto('UNO')).documento, ArchivoEnCej.traido);
+    expect(await repo.actuaciones('e1'), hasLength(n));
+
+    // Con todo en su sitio no se pide nada.
+    todos = await repo.expedientes();
+    canal.enviados.clear();
+    final c = actualizar(['e1']);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    expect(c.fase, FaseCej.terminado);
+    expect(c.resultados.single.sinNovedades, isTrue);
+    expect(canal.tipos, isNot(contains('documentos')));
+  });
+
+  test('trae los archivos de actuados que ya estaban registrados', () async {
+    // Pegados a mano: entonces no se sabía si tenían archivo.
+    await repo.registrarRevisionCej(
+      exp('e1'),
+      movimientos: leerTextoCej([_tres, _escrito, _uno].join('\n')).movimientos,
+    );
+    expect((await acto('TRES')).documento, isNull);
+
+    final a = actualizar(['e1'], conDocumentos: false);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    expect(a.fase, FaseCej.terminado);
+    expect((await acto('TRES')).documento, ArchivoEnCej.pendiente, reason: 'consta aunque no se pida');
+
+    final b = actualizar(['e1']);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    expect(b.fase, FaseCej.documentos);
+    expect(canal.enviados.last['indices'], [0, 2]);
+  });
+
+  test('un archivo que ya se había traído se engancha sin descargarlo otra vez', () async {
+    final m = leerTextoCej(_tres).movimientos.single;
+    await repo.registrarRevisionCej(exp('e1'), movimientos: [m]);
+    final suelto = await repo.subirArchivo(
+      expedienteId: 'e1',
+      nombre: nombreDocumentoCej(m, 'pdf'),
+      bytes: base64Decode(_pdf),
+      fecha: m.fecha,
+      notas: 'Revisado por Carlos',
+    );
+    actualizar(['e1']);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    expect(canal.enviados.last['indices'], [2]);
+    final a = (await repo.archivos(expedienteId: 'e1')).firstWhere((x) => x.id == suelto.id);
+    expect(a.actuacionId, (await acto('TRES')).id);
+    expect(a.notas, 'Revisado por Carlos');
+  });
+
+  test('dos actos iguales del mismo día no se confunden', () async {
+    String decreto(String s) => 'Fecha de Resolución:\t15/12/2026\nResolución:\tTRES\nActo:\tDECRETO\nSumilla:\t$s';
+    final textos = [decreto('PRIMERO'), decreto('SEGUNDO')];
+    final segundo = leerTextoCej(textos.last).movimientos.single;
+    await repo.subirArchivo(
+      expedienteId: 'e1',
+      nombre: nombreDocumentoCej(segundo, 'pdf'),
+      bytes: base64Decode(_pdf),
+      notas: 'SEGUNDO',
+    );
+    actualizar(['e1']);
+    canal.responder(_detalle(_e1, textos: textos));
+    await reposo();
+    expect(canal.enviados.last['indices'], [0]);
+    expect((await acto('SEGUNDO')).documento, ArchivoEnCej.traido);
+    expect((await acto('PRIMERO')).documento, ArchivoEnCej.pendiente);
+  });
+
+  test('un archivo borrado no vuelve solo; se puede pedir otra vez', () async {
+    actualizar(['e1']);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    canal
+      ..responder({'tipo': 'documento', 'indice': 0, 'datos': _pdf})
+      ..responder({'tipo': 'documento', 'indice': 2, 'datos': _pdf})
+      ..responder({'tipo': 'documentos_fin'});
+    await reposo();
+    final tres = await acto('TRES');
+    final suyo = (await repo.archivos(expedienteId: 'e1')).firstWhere((x) => x.actuacionId == tres.id);
+    await repo.eliminarArchivo(suyo);
+
+    final b = actualizar(['e1']);
+    canal.responder(_detalle(_e1));
     await reposo();
     expect(b.fase, FaseCej.terminado);
-    expect(b.resultados.single.sinNovedades, isTrue);
-    expect(canal.tipos, isNot(contains('documentos')));
-    expect(await repo.actuaciones('e1'), hasLength(n));
+
+    await repo.marcarArchivoCej(tres.id, ArchivoEnCej.pendiente);
+    actualizar(['e1']);
+    canal.responder(_detalle(_e1));
+    await reposo();
+    expect(canal.enviados.last['indices'], [0]);
+  });
+
+  test('borrar un actuado no borra su archivo, y al volver lo recupera', () async {
+    actualizar(['e1']);
+    canal.responder(_detalle(_e1, textos: [_tres]));
+    await reposo();
+    canal
+      ..responder({'tipo': 'documento', 'indice': 0, 'datos': _pdf})
+      ..responder({'tipo': 'documentos_fin'});
+    await reposo();
+    final antes = await acto('TRES');
+    await repo.eliminarActuacion(antes.id);
+    Future<Archivo> suyo() async =>
+        (await repo.archivos(expedienteId: 'e1')).firstWhere((x) => x.nombre.startsWith('2026-12-15'));
+    expect((await suyo()).actuacionId, isNull);
+
+    final b = actualizar(['e1']);
+    canal.responder(_detalle(_e1, textos: [_tres]));
+    await reposo();
+    expect(b.fase, FaseCej.terminado, reason: 'no hace falta descargarlo');
+    final ahora = await acto('TRES');
+    expect(ahora.id, isNot(antes.id));
+    expect((await suyo()).actuacionId, ahora.id);
+  });
+
+  test('si el CEJ deja de entregar archivos no se insiste', () async {
+    final a = actualizar(['e1']);
+    canal.responder(_detalle(_e1, textos: [for (var i = 9; i > 0; i--) _decreto(i)]));
+    await reposo();
+    for (var i = 0; i < 3; i++) {
+      canal.responder({'tipo': 'documento', 'indice': i, 'error': 'el CEJ respondió 403'});
+    }
+    await reposo();
+    expect(a.fase, FaseCej.terminado);
+    final c = a.resultados.single;
+    expect(c.sinTraer, 6);
+    expect(c.fallidos.last, contains('3 seguidos'));
+
+    // La próxima vez, primero los que no se llegaron a pedir.
+    actualizar(['e1']);
+    canal.responder(_detalle(_e1, textos: [for (var i = 9; i > 0; i--) _decreto(i)]));
+    await reposo();
+    expect(canal.enviados.last['indices'], [3, 4, 5, 6, 7, 8, 0, 1, 2]);
   });
 
   test('el detalle de otro expediente no se guarda', () async {
@@ -198,7 +354,8 @@ void main() {
     await reposo();
     expect(a.fase, FaseCej.terminado);
     expect(a.resultados.single.nuevos, hasLength(3));
-    expect(a.resultados.single.fallidos.single, contains('2'));
+    expect(a.resultados.single.sinTraer, 2);
+    expect((await acto('TRES')).documento, ArchivoEnCej.pendiente);
   });
 
   test('varios seguidos, saltando uno', () async {
@@ -216,23 +373,20 @@ void main() {
     expect(canal.tipos.where((t) => t == 'cerrar'), hasLength(1), reason: 'la ventana se cierra al final');
   });
 
-  test('como mucho quince archivos, los más recientes', () async {
-    final a = actualizar(['e1']);
-    canal.responder(
-      _detalle(
-        '04127-2026-0-1801-JR-CI-05',
-        textos: [
-          for (var i = 20; i > 0; i--)
-            'Fecha de Resolución:\t${'$i'.padLeft(2, '0')}/11/2026\nResolución:\t$i\nActo:\tDECRETO\nSumilla:\tN $i',
-        ],
-      ),
-    );
+  test('uno solo trae todos; en cola, como mucho quince, los más recientes', () async {
+    final textos = [for (var i = 20; i > 0; i--) _decreto(i)];
+    final a = actualizar(['e1', 'e2']);
+    canal.responder(_detalle(_e1, textos: textos));
     await reposo();
     expect(canal.enviados.last['indices'], [for (var i = 0; i < 15; i++) i]);
     expect(a.documentosPedidos, 15);
-    canal.responder({'tipo': 'documentos_fin'});
+    a.saltar();
+    expect(a.resultados.single.sinTraer, 20);
+
+    actualizar(['e1']);
+    canal.responder(_detalle(_e1, textos: textos));
     await reposo();
-    expect(a.resultados.single.sinTraer, 5);
+    expect(canal.enviados.last['indices'], [for (var i = 0; i < 20; i++) i]);
   });
 
   test('los datos de identidad se ponen solos si están guardados', () async {

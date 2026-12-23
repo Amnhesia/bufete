@@ -49,6 +49,17 @@ final notificacionesProvider = FutureProvider.family<List<Notificacion>, String?
     (ref, id) => ref.watch(repoProvider).notificaciones(expedienteId: id));
 final archivosProvider = FutureProvider.family<List<Archivo>, String?>(
     (ref, id) => ref.watch(repoProvider).archivos(expedienteId: id));
+
+/// Los archivos de cada actuado de un expediente; nulo mientras se cargan.
+final archivosPorActuadoProvider = Provider.family<Map<String, List<Archivo>>?, String>((ref, id) {
+  final todos = ref.watch(archivosProvider(id)).value;
+  if (todos == null) return null;
+  final r = <String, List<Archivo>>{};
+  for (final a in todos) {
+    if (a.actuacionId case final acto?) (r[acto] ??= []).add(a);
+  }
+  return r;
+});
 final enlacesProvider = FutureProvider.family<List<EnlaceCliente>, String>(
     (ref, id) => ref.watch(repoProvider).enlaces(id));
 

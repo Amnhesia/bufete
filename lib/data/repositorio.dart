@@ -137,10 +137,12 @@ abstract class Repositorio {
   /// Anota una revisión del CEJ: añade al historial los movimientos que aún
   /// no estaban y guarda la fecha y el estado. Un expediente recién abierto
   /// pasa a «En trámite». Devuelve los movimientos nuevos, del más reciente al
-  /// más antiguo.
+  /// más antiguo. [conArchivo] son las claves de los que tienen un archivo para
+  /// descargar en el CEJ.
   Future<List<MovimientoCej>> registrarRevisionCej(
     Expediente e, {
     List<MovimientoCej> movimientos = const [],
+    Set<String> conArchivo = const {},
     String? estado,
     String? especialista,
     String? organo,
@@ -163,6 +165,7 @@ abstract class Repositorio {
           autorId: autorId,
           origen: 'cej',
           clave: m.clave,
+          documento: conArchivo.contains(m.clave) ? ArchivoEnCej.pendiente : null,
         ).toMap(),
       );
       nuevos.add(m);
@@ -182,6 +185,63 @@ abstract class Repositorio {
       organo: organo,
     ));
     return nuevos.reversed.toList();
+  }
+
+  /// De los movimientos que tienen archivo en el CEJ ([ofrecidos]), los que
+  /// faltan en su actuado: primero los que nunca se pidieron y al final los que
+  /// fallaron. Un archivo que ya estaba suelto en el expediente se engancha a su
+  /// actuado sin volver a traerlo.
+  Future<List<(Actuacion, MovimientoCej)>> archivosPorTraer(String expedienteId, List<MovimientoCej> ofrecidos) async {
+    if (ofrecidos.isEmpty) return const [];
+    final porClave = {for (final a in await actuaciones(expedienteId)) ?a.clave: a};
+    final guardados = await archivos(expedienteId: expedienteId);
+    final conArchivo = {for (final x in guardados) ?x.actuacionId};
+    final sueltos = [for (final x in guardados) if (x.actuacionId == null) x];
+    final nuevos = <(Actuacion, MovimientoCej)>[], fallidos = <(Actuacion, MovimientoCej)>[];
+    final sinAnotar = <Actuacion>[];
+    for (final m in ofrecidos) {
+      final a = m.claves.map((c) => porClave[c]).nonNulls.firstOrNull;
+      if (a == null || a.documento == ArchivoEnCej.traido) continue;
+      if (!conArchivo.contains(a.id)) {
+        final suelto = _sueltoDe(m, sueltos, ofrecidos);
+        if (suelto == null) {
+          if (a.documento == null) sinAnotar.add(a.copyWith(documento: ArchivoEnCej.pendiente));
+          (a.documento == ArchivoEnCej.fallido ? fallidos : nuevos).add((a, m));
+          continue;
+        }
+        sueltos.remove(suelto);
+        await guardarArchivo(suelto.copyWith(actuacionId: a.id));
+      }
+      await marcarArchivoCej(a.id, ArchivoEnCej.traido);
+    }
+    // La primera vez pueden ser cientos: por tandas, para no esperar uno a uno.
+    for (var i = 0; i < sinAnotar.length; i += 8) {
+      await Future.wait(sinAnotar.skip(i).take(8).map(guardarActuacion));
+    }
+    return [...nuevos, ...fallidos];
+  }
+
+  /// El archivo suelto que se trajo de [m]: mismo nombre y misma sumilla. Si
+  /// el estudio cambió la nota, basta el nombre cuando no hay otro igual.
+  static Archivo? _sueltoDe(MovimientoCej m, List<Archivo> sueltos, List<MovimientoCej> ofrecidos) {
+    final nombres = nombresDocumentoCej(m);
+    final iguales = [
+      for (final a in sueltos)
+        if (nombres.any((n) => nombreLimpio('$n.${extensionDe(a.nombre)}') == a.nombre)) a,
+    ];
+    final exacto = iguales.where((a) => a.notas == m.sumilla).firstOrNull;
+    if (exacto != null || iguales.length != 1) return exacto;
+    final rivales = ofrecidos.where((o) => nombresDocumentoCej(o).any(nombres.contains)).length;
+    return rivales == 1 ? iguales.single : null;
+  }
+
+  /// Anota cómo va el archivo del CEJ de un actuado. Sobre la versión guardada:
+  /// mientras llegan los archivos alguien pudo cambiarlo o borrarlo.
+  Future<void> marcarArchivoCej(String actuacionId, ArchivoEnCej estado) async {
+    final filas = await leer(T.actuaciones, filtro: 'id', valor: actuacionId);
+    if (filas.isEmpty) return;
+    final a = Actuacion.fromMap(filas.first);
+    if (a.documento != estado) await guardarActuacion(a.copyWith(documento: estado));
   }
 
   Future<List<Plantilla>> plantillas() async =>
@@ -221,6 +281,7 @@ abstract class Repositorio {
     CategoriaArchivo? categoria,
     DateTime? fecha,
     String? notas,
+    String? actuacionId,
   }) async {
     final limpio = nombreLimpio(nombre);
     final motivo = validarArchivo(limpio, bytes.length);
@@ -243,6 +304,7 @@ abstract class Repositorio {
         fecha: fecha,
         notas: notas,
         subidoPor: usuario?.id,
+        actuacionId: actuacionId,
       ).toMap()));
     } catch (_) {
       await borrarBytes([ruta]).catchError((Object _) {});

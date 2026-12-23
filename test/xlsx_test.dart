@@ -71,6 +71,18 @@ void main() {
       actuaciones: [
         Actuacion(id: 'a1', expedienteId: 'e1', fecha: ahora, texto: 'CEJ · AUTO ADMISORIO', origen: 'cej', notificado: DateTime(2026, 12, 21)),
       ],
+      archivos: [
+        Archivo(
+          id: 'f1',
+          expedienteId: 'e1',
+          nombre: '2026-03-02 Res. UNO AUTO.pdf',
+          tipo: 'application/pdf',
+          tamano: 2048,
+          ruta: 'e1/f1.pdf',
+          creado: ahora,
+          actuacionId: 'a1',
+        ),
+      ],
       horas: [
         RegistroHoras(id: 'h1', expedienteId: 'e1', fecha: ahora, minutos: 90, concepto: 'Estudio del caso'),
       ],
@@ -89,6 +101,10 @@ void main() {
     expect(expedientes, allOf(contains('El cliente es'), contains('Demandado')));
     // La notificación confirmada, de la que cuentan los plazos.
     expect(_parte(zip, 'xl/worksheets/sheet4.xml'), allOf(contains('Notificado'), contains('<v>46377.0</v>')));
+    expect(
+      _parte(zip, 'xl/worksheets/sheet8.xml'),
+      allOf(contains('2026-03-02 Res. UNO AUTO.pdf'), contains('CEJ · AUTO ADMISORIO')),
+    );
     final horas = _parte(zip, 'xl/worksheets/sheet5.xml');
     expect(horas, contains('<v>1.5</v>'));
     expect(horas, contains('2026-001'));
