@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/cej.dart';
 import '../../core/complemento.dart';
 import '../../core/formato.dart';
+import '../../core/subida.dart';
 import '../../core/tema.dart';
 import '../../data/actualizador_cej.dart';
 import '../../data/modelos.dart';
@@ -50,6 +51,10 @@ Future<void> abrirEnCej(BuildContext context, WidgetRef ref, Expediente e) async
   await actualizarDesdeCej(context, ref, [e], dejarAbierta: true);
 }
 
+/// El que dejó abierta la ventana del CEJ: guarda en su actuado lo que la
+/// persona baje ahí, aunque ya haya cerrado el resultado.
+ActualizadorCej? _abierto;
+
 const _claveDocumentos = 'bufete.cej.documentos';
 
 /// Expedientes que no tienen «Descargar» en el CEJ, según dijo la persona.
@@ -73,6 +78,8 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
   @override
   void initState() {
     super.initState();
+    _abierto?.dispose();
+    _abierto = null;
     final contenedor = ProviderScope.containerOf(context, listen: false);
     _a = ActualizadorCej(
       canal: PuenteCej.instancia,
@@ -92,7 +99,7 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
 
   @override
   void dispose() {
-    _a.dispose();
+    _a.sigueAbierta ? _abierto = _a : _a.dispose();
     super.dispose();
   }
 
@@ -146,9 +153,7 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
                   Flexible(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(24),
-                      child: terminado
-                          ? _Resultado(_a.resultados, total: widget.lista.length, abierta: _a.sigueAbierta)
-                          : _enCurso(context),
+                      child: terminado ? _Resultado(_a, total: widget.lista.length) : _enCurso(context),
                     ),
                   ),
                   const Divider(),
@@ -384,34 +389,43 @@ class _Estado extends StatelessWidget {
 }
 
 class _Resultado extends StatelessWidget {
-  const _Resultado(this.lista, {required this.total, required this.abierta});
+  const _Resultado(this.a, {required this.total});
 
-  final List<CambiosCej> lista;
+  final ActualizadorCej a;
   final int total;
-
-  /// La ventana del CEJ sigue abierta en el expediente.
-  final bool abierta;
 
   @override
   Widget build(BuildContext context) {
     final t = Tonos.of(context);
+    final lista = a.resultados;
     // Primero los que traen algo.
     final orden = [...lista.where((c) => !c.sinNovedades), ...lista.where((c) => c.sinNovedades)];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (lista.isEmpty) const Text('No se actualizó ningún expediente.'),
-        if (abierta) ...[
-          Text(
-            lista.any((c) => c.aMano)
-                ? 'La ventana del CEJ sigue abierta en este expediente: baja ahí con «Descargar» lo que no llegó y '
-                      'súbelo con «Adjuntar» en su actuado, dentro del historial.'
-                : 'La ventana del CEJ sigue abierta en este expediente.',
-            style: TextStyle(color: t.tenue),
-          ),
+        if (a.sigueAbierta) ...[
+          if (lista.any((c) => c.aMano))
+            _Pendiente(
+              titulo: 'Falta que pulses «Descargar» en el CEJ',
+              texto:
+                  'En la ventana del CEJ, los movimientos que faltan tienen su botón marcado en amarillo. Púlsalos y '
+                  'cada archivo llegará solo a su actuado.',
+              boton: OutlinedButton.icon(
+                onPressed: a.mostrarVentana,
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: const Text('Ver la ventana del CEJ'),
+              ),
+            )
+          else
+            Text(
+              'La ventana del CEJ sigue abierta en este expediente. Lo que bajes ahí con «Descargar» quedará en su '
+              'actuado.',
+              style: TextStyle(color: t.tenue),
+            ),
           const SizedBox(height: 14),
         ],
-        for (final (i, c) in orden.indexed) ...[if (i > 0) const Divider(height: 32), _Cambios(c)],
+        for (final (i, c) in orden.indexed) ...[if (i > 0) const Divider(height: 32), _Cambios(c, a)],
         if (lista.isNotEmpty && lista.length < total) ...[
           const Divider(height: 32),
           Text(
@@ -424,10 +438,104 @@ class _Resultado extends StatelessWidget {
   }
 }
 
-class _Cambios extends ConsumerWidget {
-  const _Cambios(this.c);
+/// Lo que le toca hacer a la persona para tener los archivos.
+class _Pendiente extends StatelessWidget {
+  const _Pendiente({required this.titulo, required this.texto, required this.boton});
+
+  final String titulo;
+  final String texto;
+  final Widget boton;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Tonos.of(context).aviso;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .08),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: .35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(titulo, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+          const SizedBox(height: 4),
+          Text(texto),
+          const SizedBox(height: 12),
+          boton,
+        ],
+      ),
+    );
+  }
+}
+
+/// Los archivos que el navegador dejó en la computadora: se eligen todos juntos
+/// y cada uno va a su actuado.
+class _EnComputadora extends StatefulWidget {
+  const _EnComputadora(this.c, this.a);
 
   final CambiosCej c;
+  final ActualizadorCej a;
+
+  @override
+  State<_EnComputadora> createState() => _EnComputadoraState();
+}
+
+class _EnComputadoraState extends State<_EnComputadora> {
+  List<String> _dudas = const [];
+  bool _guardando = false;
+
+  Future<void> _elegir() async {
+    final elegidos = await elegirArchivos();
+    if (elegidos == null || elegidos.isEmpty || !mounted) return;
+    setState(() => _guardando = true);
+    final dudas = await widget.a.adjuntarDescargados(widget.c, elegidos);
+    if (!mounted) return;
+    setState(() {
+      _guardando = false;
+      _dudas = dudas;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tonos.of(context);
+    final n = widget.c.enComputadora.length;
+    if (n == 0 && _dudas.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (n > 0)
+            _Pendiente(
+              titulo: n == 1 ? '1 archivo está en tu computadora' : '$n archivos están en tu computadora',
+              texto:
+                  'Están en Descargas › Bufete CEJ › ${widget.c.expediente.autos}. '
+                  '${n == 1 ? 'Elígelo ahí e irá' : 'Elígelos ahí, todos juntos, y cada uno irá'} a su actuado.',
+              boton: FilledButton.icon(
+                onPressed: _guardando ? null : _elegir,
+                icon: const Icon(Icons.attach_file, size: 18),
+                label: Text(_guardando ? 'Guardando…' : 'Elegir los archivos'),
+              ),
+            ),
+          for (final d in _dudas)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(d, style: TextStyle(color: t.aviso, fontSize: 13)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Cambios extends ConsumerWidget {
+  const _Cambios(this.c, this.a);
+
+  final CambiosCej c;
+  final ActualizadorCej a;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -440,6 +548,7 @@ class _Cambios extends ConsumerWidget {
         Text('${e.referencia} · ${e.titulo}', style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 2),
         Text(resumenCej(c), style: TextStyle(color: c.nuevos.isEmpty && c.documentos == 0 ? t.tenue : t.ok)),
+        _EnComputadora(c, a),
         if (c.estado != null) _Cambio('Estado', e.cejEstado, c.estado!),
         if (c.especialista != null) _Cambio('Especialista', e.especialista, c.especialista!),
         if (c.archivado && (guardado?.activo ?? false))
@@ -468,7 +577,7 @@ class _Cambios extends ConsumerWidget {
           ),
         if (c.nuevos.isNotEmpty) _Lectura(c),
         _ArchivosTraidos(c),
-        _Faltantes(c),
+        _Faltantes(c, abierta: a.sigueAbierta),
         const SizedBox(height: 6),
         for (final m in c.nuevos.take(30)) FilaMovimientoCej(m, nuevo: true, expedienteId: e.id),
         if (c.nuevos.length > 30)
@@ -494,7 +603,7 @@ class _ArchivosTraidos extends ConsumerWidget {
     if (c.traidos.isEmpty) {
       final texto = switch (c.ofrecidos) {
         0 => 'Este expediente no tiene archivos para descargar en el CEJ.',
-        final n? when c.sinTraer == 0 && c.fallidos.isEmpty =>
+        final n? when c.sinTraer == 0 && c.fallidos.isEmpty && c.enComputadora.isEmpty =>
           n == 1
               ? 'El único archivo que ofrece el CEJ ya estaba en su actuado.'
               : 'Los $n archivos que ofrece el CEJ ya estaban en sus actuados.',
@@ -566,9 +675,12 @@ class _ArchivosTraidos extends ConsumerWidget {
 
 /// Los archivos que no llegaron y por qué.
 class _Faltantes extends StatelessWidget {
-  const _Faltantes(this.c);
+  const _Faltantes(this.c, {required this.abierta});
 
   final CambiosCej c;
+
+  /// La ventana del CEJ sigue abierta en este expediente.
+  final bool abierta;
 
   @override
   Widget build(BuildContext context) {
@@ -579,7 +691,11 @@ class _Faltantes extends StatelessWidget {
       ...c.fallidos,
       if (c.sinTraer > 0)
         '${c.sinTraer == 1 ? 'Quedó 1 archivo' : 'Quedaron ${c.sinTraer} archivos'} por traer. '
-            '${c.sinPedir ? 'Pulsa «Actualizar» y marca «Traer también los archivos que falten».' : 'Pulsa «Actualizar» otra vez para seguir.'}',
+            '${c.sinPedir
+                ? 'Pulsa «Actualizar» y marca «Traer también los archivos que falten».'
+                : abierta && c.aMano
+                ? 'Están marcados en la ventana del CEJ.'
+                : 'Pulsa «Actualizar» otra vez para seguir.'}',
     ];
     if (lineas.isEmpty) return const SizedBox.shrink();
     final color = Tonos.of(context).aviso;

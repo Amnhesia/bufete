@@ -504,6 +504,7 @@
     return [
       `Complemento ${chrome.runtime.getManifest().version} · ${navegador} · ventana de ${innerWidth} px`,
       `Recuadros: ${recuadros.length} · con botón: ${botones.filter(Boolean).length} · ocultos: ${buscarBotones().ocultos} · marcos: ${$$('iframe').length}`,
+      ...(intentos.length ? ['--- Intentos', ...intentos] : []),
       ...recuadros.slice(0, 2).flatMap((p) => ['--- Recuadro', ...arbol(p.parentElement?.querySelectorAll(esPanel).length === 1 ? p.parentElement : p)]),
       '--- Fuera de los recuadros',
       ...fuera.map(linea),
@@ -566,30 +567,28 @@
     return { selector: pasos.join(' > '), texto: limpio(el.textContent) };
   }
 
+  // Lo que pulsa la persona sigue siempre su curso en el CEJ: aquí solo se mira.
   window.addEventListener(
     'click',
     (e) => {
-      if (!aprendiendo || !e.isTrusted || pie?.caja.contains(e.target)) return;
-      const panel = recuadroDe(e.target, true);
+      if (!e.isTrusted || !recuadros.length || pie?.caja.contains(e.target) || e.target.closest(VENTANAS)) return;
+      const conocido = botones.findIndex((b) => b?.contains(e.target));
+      if (conocido >= 0 && !aprendiendo) return void atender(botones[conocido], conocido);
       const pulsado = e.target.closest(PULSABLE);
-      const el = pulsado && !(panel && pulsado.contains(panel)) ? pulsado : e.target;
-      // Pasar de página o abrir un detalle no es lo que se pidió: sigue su curso.
-      if (!panel || el === panel || el.matches('[data-toggle], [data-bs-toggle]')) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      aprendido = senaDe(el, panel);
-      botones = buscarBotones().lista;
-      const i = recuadros.indexOf(panel);
-      botones[i] = el;
-      aprendiendo = false;
-      decir('Entendido. Trayendo los archivos…');
-      // Primero el que pulsó la persona.
-      avisar('botones', { indices: [i, ...botones.keys()].filter((k, n) => botones[k] && (n === 0 || k !== i)) });
+      const el = pulsado && !recuadros.some((p) => pulsado.contains(p)) ? pulsado : e.target;
+      // Pasar de página o abrir un detalle no es descargar.
+      if (recuadros.includes(el) || el.matches('[data-toggle], [data-bs-toggle]')) return;
+      const parece = suena(el);
+      const indice = recuadros.indexOf(recuadroDe(el, aprendiendo && parece));
+      if (indice < 0) {
+        if (aprendiendo && parece) mostrarBoton('No sé de qué movimiento es ese botón. ');
+      } else if (aprendiendo) ensenado(el, indice, parece);
+      else if (parece) atender(el, indice);
     },
     true,
   );
 
-  // ---- Documentos ------------------------------------------------------------
+  // ---- Pedir un documento ------------------------------------------------------
 
   const MAXIMO = 25 * 1024 * 1024;
   const aBase64 = (blob) =>
@@ -602,6 +601,14 @@
 
   /// Un motivo que no cambia por pedirlo otra vez.
   const definitivo = (texto) => Object.assign(new Error(texto), { definitivo: true });
+
+  const enPalabras = (e) =>
+    ({ TimeoutError: 'el CEJ tardó demasiado', AbortError: 'el CEJ tardó demasiado', TypeError: 'el navegador no pudo leer la respuesta del CEJ' })[e?.name] ??
+    String(e?.message ?? e);
+
+  /// Qué contestó el CEJ a cada intento, para el informe. Sin direcciones.
+  const intentos = [];
+  const anotar = (texto) => intentos.length < 40 && intentos.push(texto);
 
   /// Si es un PDF, un Word o una imagen, por cómo empieza.
   async function esArchivo(blob) {
@@ -626,25 +633,55 @@
     const ruta = el?.getAttribute('src') ?? el?.getAttribute('data') ?? salto?.replace(/^['"]|['"]$/g, '');
     if (!ruta) return null;
     const destino = new URL(ruta, base);
-    return destino.origin === location.origin || destino.protocol === 'data:' ? destino.href : null;
+    return destino.protocol === 'data:' || /(^|\.)pj\.gob\.pe$/.test(destino.hostname) ? destino.href : null;
   }
 
-  async function bajar({ url, cuerpo }, saltos = 2) {
-    const r = await fetch(url, { method: cuerpo ? 'POST' : 'GET', body: cuerpo, credentials: 'include', signal: AbortSignal.timeout(60000) });
-    if (r.status === 403 || r.status === 429) throw definitivo(`el CEJ no dejó descargarlo (${r.status})`);
-    if (!r.ok) throw new Error(`el CEJ respondió ${r.status}`);
-    const blob = await r.blob();
-    const adjunto = r.headers.get('content-disposition') ?? '';
+  function loQueDice(html) {
+    html.querySelectorAll('script, style, noscript').forEach((n) => n.remove());
+    const dice = limpio(html.body?.textContent || html.title).slice(0, 90);
+    return dice ? `en vez del archivo, el CEJ respondió «${dice}»` : 'el CEJ respondió con una página vacía';
+  }
+
+  /// La respuesta a un pedido: { estado, tipo, adjunto, url, blob }.
+  async function responder({ url, cuerpo }, cache) {
+    try {
+      const r = await fetch(url, {
+        method: cuerpo ? 'POST' : 'GET',
+        body: cuerpo,
+        credentials: 'include',
+        cache,
+        mode: cache === 'only-if-cached' ? 'same-origin' : 'cors',
+        signal: AbortSignal.timeout(60000),
+      });
+      const cabecera = (c) => r.headers.get(c) ?? '';
+      return { estado: r.status, tipo: cabecera('content-type'), adjunto: cabecera('content-disposition'), url: r.url, blob: await r.blob() };
+    } catch (e) {
+      if (cache !== 'only-if-cached') anotar(`pedido: ${e.name}`);
+      if (e.name !== 'TypeError' || cuerpo || cache === 'only-if-cached' || !/^https?:/.test(url)) throw e;
+      // Si el archivo está en otra dirección del Poder Judicial, la página no
+      // puede leerlo; el complemento, sí.
+      const r = await pedir({ tipo: 'bajar', id, url });
+      if (!r?.estado) throw e;
+      const bytes = Uint8Array.from(atob(r.datos), (c) => c.charCodeAt(0));
+      return { ...r, blob: new Blob([bytes], { type: r.tipo }) };
+    }
+  }
+
+  async function bajar(que, { saltos = 2, cache = 'default' } = {}) {
+    const { estado, tipo, adjunto, url, blob } = await responder(que, cache);
+    const conNombre = /attachment|filename/i.test(adjunto);
+    anotar(`pedido: ${estado} ${tipo.split(';')[0] || 'sin tipo'}${conNombre ? ', adjunto' : ''}, ${blob.size} bytes`);
+    if (!conNombre) contestaPagina = true;
+    if (estado === 403 || estado === 429) throw Object.assign(definitivo(`el CEJ no dejó descargarlo (${estado})`), { vetado: true });
+    if (estado < 200 || estado > 299) throw new Error(`el CEJ respondió ${estado}`);
     // Manda lo que trae, no la etiqueta: un PDF puede venir marcado como página.
-    if (!/attachment|filename/i.test(adjunto) && !(await esArchivo(blob))) {
+    if (!conNombre && !(await esArchivo(blob))) {
       const texto = await blob.text();
-      if (/text\/html/i.test(r.headers.get('content-type') ?? '') || /^\s*<(!doctype|html|head|body|script|meta)/i.test(texto)) {
+      if (/text\/html/i.test(tipo) || /^\s*<(!doctype|html|head|body|script|meta)/i.test(texto)) {
         const html = new DOMParser().parseFromString(texto, 'text/html');
-        const destino = saltos && dentroDe(html, r.url);
-        if (destino) return bajar({ url: destino }, saltos - 1);
-        html.querySelectorAll('script, style, noscript').forEach((n) => n.remove());
-        const dice = limpio(html.body?.textContent || html.title).slice(0, 90);
-        throw new Error(dice ? `en vez del archivo, el CEJ respondió «${dice}»` : 'el CEJ respondió con una página vacía');
+        const destino = saltos && dentroDe(html, url);
+        if (destino) return bajar({ url: destino }, { saltos: saltos - 1, cache });
+        throw new Error(loQueDice(html));
       }
     }
     if (!blob.size) throw new Error('el archivo está vacío');
@@ -663,95 +700,315 @@
     }
   }
 
+  // ---- La descarga normal del navegador ----------------------------------------
+
+  /// El CEJ entrega el archivo a un pedido directo. Nulo mientras no se sabe.
+  let directo = null;
+  /// Alguna vez contestó con una página en lugar de un adjunto.
+  let contestaPagina = false;
+  /// Ni pulsando el botón desde aquí llega nada: tiene que pulsarlo la persona.
+  let soloPersona = false;
+
+  const enlaceDe = (el) => el.form ?? (/^https?:$/.test(el.protocol ?? '') && !/#$/.test(el.href) ? el : null);
+
+  /// Carpeta y nombre, sin extensión, con los que queda en la computadora.
+  function nombreDe(indice) {
+    const leido = pares(recuadros[indice]);
+    const dato = (e) => new RegExp(`^${e}[^\\t]*\\t(.+)$`, 'im').exec(leido)?.[1] ?? '';
+    const fecha = /(\d{2})\/(\d{2})\/(\d{4})/.exec(dato('fecha de'));
+    const nombre = [String(indice + 1).padStart(2, '0'), fecha && `${fecha[3]}-${fecha[2]}-${fecha[1]}`, dato('acto')].filter(Boolean).join(' ');
+    const simple = nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w -]+/g, ' ');
+    return `Bufete CEJ/${CODIGO}/${limpio(simple).slice(0, 80).trim()}`;
+  }
+
   /// Pulsa un botón de la página. Si el CEJ contesta con otra página, va a un
   /// marco aparte y esta no se pierde.
   let marco;
   function pulsar(el) {
-    if (!marco?.isConnected) {
-      marco = document.createElement('iframe');
-      marco.name = 'bufete-descargas';
-      marco.hidden = true;
-      document.body.append(marco);
-    }
-    const destino = el.form ?? (/^https?:$/.test(el.protocol ?? '') && !/#$/.test(el.href) ? el : null);
+    marco?.remove();
+    marco = document.createElement('iframe');
+    marco.name = 'bufete-descargas';
+    marco.hidden = true;
+    document.body.append(marco);
+    const destino = enlaceDe(el);
     const antes = destino?.target;
     if (destino) destino.target = marco.name;
     el.click();
     if (destino) destino.target = antes;
   }
 
-  /// Qué pide un botón que no lo dice: se pulsa y se mira qué empieza a bajar,
-  /// o qué página se abre.
-  async function pedirPulsando(el) {
-    if (el.disabled) throw definitivo('su botón «Descargar» está apagado en el CEJ');
-    marco?.remove();
-    await pedir({ tipo: 'vigilar', id });
+  const vigilar = (indice, esperada, ms) => pedir({ tipo: 'vigilar', id, indice, esperada, ms, nombre: nombreDe(indice) });
+  const vigilado = (indice, ms, soloDescarga) => pedir({ tipo: 'vigilado', id, indice, ms, soloDescarga });
+
+  /// Lo que dejó una pulsación: el archivo o, si no se puede leer, el nombre con
+  /// el que quedó en la computadora.
+  async function recoger(r) {
+    anotar(`navegador: ${r?.descarga === undefined ? (r ? 'otra página' : 'nada') : r.fallo ?? 'descargado'}`);
+    if (!r) throw new Error('al pulsar «Descargar» no llegó ningún archivo; mira si el navegador pide permiso');
+    if (r.fallo) throw new Error(r.fallo);
+    const soltar = () => pedir({ tipo: 'soltar', id, descarga: r.descarga, pestana: r.pestana });
+    try {
+      // El navegador suele guardar un momento lo que acaba de bajar.
+      return { ...(await bajar({ url: r.url }, { cache: 'only-if-cached' })), soltar };
+    } catch {
+      // No lo guardó: se le pide al CEJ, salvo que ya se haya negado.
+    }
+    let motivo;
+    if (directo !== false) {
+      try {
+        const archivo = await bajar({ url: r.url }, { cache: 'no-store' });
+        directo = true;
+        return { ...archivo, soltar };
+      } catch (e) {
+        directo ||= false;
+        motivo = e;
+      }
+    }
+    if (r.nombre) return { disco: r.nombre };
+    throw motivo ?? new Error('el CEJ abrió otra página en vez del archivo');
+  }
+
+  async function porNavegador(el, indice, esperada) {
+    await vigilar(indice, esperada, 30000);
     pulsar(el);
-    const enMarco = new Promise((bien) =>
-      marco.addEventListener('load', () => {
-        const url = marco.contentWindow?.location.href;
-        if (/^https?:/.test(url)) bien(url);
-      }),
-    );
-    const url = await Promise.race([pedir({ tipo: 'vigilado', id }).then((r) => r?.url), enMarco]);
-    if (!url) throw definitivo('al pulsar «Descargar» el CEJ no entregó ningún archivo');
-    return { url };
+    let pagina;
+    marco.addEventListener('load', async () => {
+      try {
+        if (marco.contentWindow.location.href === 'about:blank') return;
+        pagina = new Error(loQueDice(marco.contentDocument.cloneNode(true)));
+      } catch {
+        pagina = new Error('el CEJ abrió una página en vez del archivo');
+      }
+      contestaPagina = true;
+      // Esa página puede ser una espera que acaba en el archivo.
+      await dormir(5000);
+      pedir({ tipo: 'rendirse', id, indice });
+    });
+    const r = await vigilado(indice, 30000);
+    if (!r && pagina) {
+      anotar('navegador: otra página');
+      throw pagina;
+    }
+    return recoger(r);
   }
 
   const botonDe = (indice) => (botones[indice]?.isConnected ? botones[indice] : buscarBotones().lista[indice]);
 
-  /// Pulsa «Descargar» en cada recuadro, como haría la persona: los archivos
-  /// van a la carpeta de descargas del navegador.
-  async function pulsarUnoAUno(indices) {
-    for (const [n, indice] of indices.entries()) {
-      if (n) await dormir(2000);
-      decir(`Descargando ${n + 1} de ${indices.length} a tu computadora… Si el navegador pregunta, permite varias descargas.`);
-      const el = botonDe(indice);
-      if (el) pulsar(el);
+  /// Lo que ya bajó la persona al enseñar el botón.
+  const listos = new Map();
+
+  async function obtener(indice, pulsando) {
+    const listo = listos.get(indice);
+    listos.delete(indice);
+    if (listo) return listo;
+    const el = botonDe(indice);
+    if (!el) throw new Error('el botón ya no está');
+    if (el.disabled) throw definitivo('su botón «Descargar» está apagado en el CEJ');
+    const que = pedido(el);
+    let motivo;
+    if (que && directo !== false && !pulsando) {
+      try {
+        const archivo = await traer(que);
+        directo = true;
+        return archivo;
+      } catch (e) {
+        // Si el CEJ se niega, no se busca otra vía: le toca a la persona.
+        if (e.definitivo) throw e;
+        motivo = e;
+      }
     }
-    decir('Revisa tu carpeta de descargas. Lo que haya bajado, súbelo en Bufete con «Adjuntar» en su actuado.');
+    if (soloPersona && !pulsando) throw motivo ?? new Error('el CEJ no lo entrega solo');
+    try {
+      return await porNavegador(el, indice, que?.url);
+    } catch (e) {
+      soloPersona = true;
+      throw motivo ?? e;
+    }
+  }
+
+  // ---- Llevar los archivos a Bufete ----------------------------------------------
+
+  /// Los que faltan en Bufete, y los que quedaron en la computadora.
+  const porBajar = new Set();
+  const enDisco = new Set();
+  const acuses = new Map();
+
+  /// Pasa el archivo a la aplicación y espera a que lo guarde. Devuelve lo que
+  /// contesta, o nulo si ya no hay nadie esperando.
+  async function entregar(indice, archivo) {
+    const acuse = new Promise((bien) => acuses.set(indice, bien));
+    const datos = archivo.disco ? { disco: archivo.disco } : { datos: await aBase64(archivo.blob), nombre: archivo.nombre };
+    await avisar('documento', { indice, ...datos });
+    const r = await Promise.race([acuse, dormir(15000)]);
+    acuses.delete(indice);
+    if (aprendido) chrome.storage.local.set({ boton: aprendido }).catch(() => {});
+    marcar(indice, false);
+    porBajar.delete(indice);
+    if (archivo.disco) enDisco.add(indice);
+    else enDisco.delete(indice);
+    return r ?? null;
+  }
+
+  function marcar(indice, si) {
+    const el = botonDe(indice);
+    if (!el) return;
+    if (si) el.style.setProperty('outline', '3px solid #E0A100', 'important');
+    else el.style.removeProperty('outline');
+    if (si) el.style.setProperty('outline-offset', '2px');
+    else el.style.removeProperty('outline-offset');
+  }
+
+  const archivos = (n) => (n === 1 ? '1 archivo' : `${n} archivos`);
+
+  /// Cómo quedó todo y qué le toca a la persona.
+  function resumir(motivo = '', antes = '') {
+    const quedan = [...porBajar];
+    const disco = enDisco.size
+      ? `${archivos(enDisco.size)} en tu carpeta Descargas › Bufete CEJ: en Bufete pulsa «Elegir los archivos» y cada uno irá a su actuado. `
+      : '';
+    if (!quedan.length) return decir(antes + (disco || 'Listo. Los movimientos ya están en Bufete.'));
+    for (const i of quedan) marcar(i, true);
+    const cuantos = quedan.length === 1 ? 'Falta 1 archivo' : `Faltan ${quedan.length} archivos`;
+    decir(
+      `${antes}${disco}${cuantos}${motivo ? `: ${motivo}` : ''}. Pulsa tú «Descargar» en ${quedan.length === 1 ? 'el movimiento marcado' : 'los movimientos marcados'} en amarillo y Bufete lo pondrá en su actuado.`,
+      { acciones: quedan.length > 1 ? [{ texto: 'Descargar todos seguidos', hacer: () => descargar(quedan, true) }] : [] },
+    );
   }
 
   let descargando = false;
   let parar = false;
-  async function descargar(indices) {
+
+  /// [pulsando], sin pedidos directos: se pulsa cada botón, uno tras otro, porque
+  /// así lo pidió la persona.
+  async function descargar(indices, pulsando = false) {
     if (descargando) return;
+    if (!indices.length) return resumir();
     descargando = true;
     parar = false;
-    const faltan = new Set(indices);
+    for (const i of indices) porBajar.add(i);
+    let seguidos = 0;
+    let motivo = '';
     for (const [n, indice] of indices.entries()) {
       if (n) await dormir(1000);
-      if (parar) break;
-      decir(`Trayendo el archivo ${n + 1} de ${indices.length}… No cierres esta ventana.`);
+      // Con dos rechazos seguidos no se insiste.
+      if (parar || seguidos > 1) break;
+      // La persona pudo bajarlo mientras tanto.
+      if (!porBajar.has(indice)) continue;
+      const permiso = pulsando || directo === false ? ' Si el navegador pregunta, permite varias descargas.' : ' No cierres esta ventana.';
+      decir(`Trayendo el archivo ${n + 1} de ${indices.length}…${permiso}`);
       try {
-        const el = botonDe(indice);
-        if (!el) throw new Error('el botón ya no está');
-        const { blob, nombre } = await traer(pedido(el) ?? (await pedirPulsando(el)));
-        const datos = await aBase64(blob);
-        if (parar) break;
-        faltan.delete(indice);
-        if (aprendido) chrome.storage.local.set({ boton: aprendido }).catch(() => {});
-        await avisar('documento', { indice, datos, nombre });
+        const archivo = await obtener(indice, pulsando);
+        const r = await entregar(indice, archivo);
+        // Ya está en su actuado: la copia de la computadora sobra.
+        if (r?.ok) await archivo.soltar?.();
+        seguidos = 0;
+        motivo = '';
       } catch (e) {
-        const motivo =
-          { TimeoutError: 'el CEJ tardó demasiado', AbortError: 'el CEJ tardó demasiado', TypeError: 'el navegador no pudo leer la respuesta del CEJ' }[e?.name] ??
-          String(e?.message ?? e);
+        seguidos++;
+        motivo = enPalabras(e);
         await avisar('documento', { indice, error: motivo });
       }
     }
     descargando = false;
-    if (!faltan.size) decir('Listo. Los movimientos ya están en Bufete.');
-    else {
-      decir(`Los movimientos ya están en Bufete. Archivos traídos: ${indices.length - faltan.size} de ${indices.length}.`, {
-        acciones: [{ texto: 'Descargar los que faltan a mi computadora', hacer: () => pulsarUnoAUno([...faltan]) }],
-      });
+    resumir(motivo);
+    await avisar('documentos_fin', { informe: informe() });
+  }
+
+  /// La persona pulsó «Descargar»: el CEJ hace lo suyo y aquí se espera el
+  /// archivo. Nulo si no llegó nada.
+  async function observar(el, indice, ms) {
+    const destino = enlaceDe(el);
+    // Si el CEJ contesta con una página, que sea en otra pestaña: esta se
+    // perdería, con lo que falta por bajar.
+    if (destino && contestaPagina && !destino.target) {
+      destino.target = '_blank';
+      setTimeout(() => destino.removeAttribute('target'));
     }
-    await avisar('documentos_fin');
+    // La página pudo cambiar la dirección en el mismo clic.
+    await new Promise((bien) => setTimeout(bien));
+    await vigilar(indice, pedido(el)?.url, ms);
+    let r = await vigilado(indice, ms);
+    if (!r || r.descarga !== undefined) return r && recoger(r);
+    try {
+      return await recoger(r);
+    } catch {
+      decir('El CEJ abrió otra pestaña. Si pide algo, complétalo ahí; si muestra el documento, guárdalo con su botón de descargar. Bufete lo reconocerá.');
+      r = await vigilado(indice, ms, true);
+      return r && recoger(r);
+    }
+  }
+
+  const enCurso = new Set();
+  let reanudado = false;
+  async function atender(el, indice) {
+    if (enCurso.has(indice)) return;
+    enCurso.add(indice);
+    decir('Descargando… Espera a que el CEJ entregue el archivo.');
+    let antes;
+    try {
+      const archivo = await observar(el, indice, 120000);
+      if (!archivo) throw new Error('no llegó ningún archivo; mira si el navegador pide permiso');
+      const r = await entregar(indice, archivo);
+      antes = archivo.disco
+        ? ''
+        : r?.ok
+          ? r.ya
+            ? 'Ese archivo ya estaba en su actuado. '
+            : 'Archivo guardado en su actuado. '
+          : r?.error
+            ? `Se descargó, pero Bufete no pudo guardarlo: ${r.error}. `
+            : 'Se descargó a tu computadora. Bufete ya no lo esperaba: súbelo con «Adjuntar» en su actuado. ';
+    } catch (e) {
+      antes = `No llegó: ${enPalabras(e)}. `;
+    }
+    enCurso.delete(indice);
+    if (descargando || enCurso.size) return;
+    resumir('', antes);
+    // Si la persona acaba de pasar una verificación, quizá el CEJ ya entregue los
+    // demás: se prueba con uno, una sola vez.
+    if (!directo && !reanudado && porBajar.size) {
+      reanudado = true;
+      const [otro] = porBajar;
+      const que = pedido(botonDe(otro));
+      try {
+        if (que) listos.set(otro, await bajar(que));
+        directo = Boolean(que);
+      } catch {
+        directo = false;
+      }
+    }
+    if (directo && porBajar.size && !enCurso.size) descargar([...porBajar]);
+  }
+
+  async function ensenado(el, indice, parece) {
+    if (enCurso.has(indice)) return;
+    enCurso.add(indice);
+    decir('Un momento: mirando qué entrega ese botón…');
+    let archivo = null;
+    let motivo = '';
+    try {
+      archivo = await observar(el, indice, parece ? 60000 : 15000);
+    } catch (e) {
+      motivo = enPalabras(e);
+    }
+    enCurso.delete(indice);
+    if (!aprendiendo) return;
+    if (!archivo && !motivo && !parece) return mostrarBoton('Al pulsar ahí no se descargó nada. ');
+    aprendiendo = false;
+    aprendido = senaDe(el, recuadros[indice]);
+    botones = buscarBotones().lista;
+    botones[indice] = el;
+    // Lo que bajó la persona se queda también en su computadora.
+    if (archivo) listos.set(indice, { ...archivo, soltar: null });
+    decir('Entendido. Trayendo los archivos…');
+    // Primero el que pulsó la persona.
+    avisar('botones', { indices: [indice, ...botones.keys()].filter((k, n) => botones[k] && (n === 0 || k !== indice)) });
   }
 
   chrome.runtime.onMessage.addListener((m) => {
     if (m?.id !== id) return;
     if (m.tipo === 'documentos') descargar(m.indices);
+    if (m.tipo === 'guardado') acuses.get(m.indice)?.(m);
     if (m.tipo === 'parar') parar = true;
     if (m.tipo === 'preguntar_boton') {
       // A lo ancho, para que se vea lo mismo que en una pestaña normal.

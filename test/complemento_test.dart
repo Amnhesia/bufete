@@ -22,7 +22,7 @@ void main() {
     expect(texto, isNot(contains('__APLICACION__')));
     final manifiesto = jsonDecode(texto) as Map<String, dynamic>;
     expect(manifiesto['version'], versionComplemento);
-    expect(manifiesto['host_permissions'], ['https://cej.pj.gob.pe/cej/*', 'https://estudio.pe/app/*']);
+    expect(manifiesto['host_permissions'], ['https://*.pj.gob.pe/*', 'http://*.pj.gob.pe/*', 'https://estudio.pe/app/*']);
     // Todo lo que nombra el manifiesto va dentro.
     final nombrados = [
       manifiesto['background']['service_worker'],

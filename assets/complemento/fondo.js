@@ -65,6 +65,7 @@ async function consultar(m, remitente) {
     if (!formato.test(v)) return { error: `El número de expediente no es válido (${campo}).` };
     numero[campo] = v;
   }
+  vigilias.clear();
   const c = {
     id: String(m.id),
     app: remitente.tab.id,
@@ -108,50 +109,159 @@ async function ensanchar(c, ventana, volver) {
   return { ok: true };
 }
 
-// ---- Qué baja un botón que no dice adónde lleva -----------------------------
+// ---- Lo que baja el navegador al pulsar «Descargar» ---------------------------
 
-// Solo mientras el complemento pulsa uno: { url, hecho, avisar }.
-let vigilia = null;
-const delSitio = (url) => /^(blob:)?https:\/\/cej\.pj\.gob\.pe\//.test(url ?? '');
+const plazo = (ms) => new Promise((r) => setTimeout(r, ms));
+/// Lo mismo, sin que el navegador apague este guion mientras tanto.
+async function espera(ms) {
+  for (let queda = ms; queda > 0; queda -= 20000) {
+    await plazo(Math.min(queda, 20000));
+    await chrome.runtime.getPlatformInfo();
+  }
+}
+const DEL_PJ = /^(blob:)?https?:\/\/([\w-]+\.)*pj\.gob\.pe(:\d+)?\//;
+const delPj = (d) => [d.finalUrl, d.url, d.referrer].some((u) => DEL_PJ.test(u ?? ''));
 
-function vigilar() {
-  const v = { url: null };
-  v.hecho = new Promise((bien) => {
-    v.avisar = (url) => {
-      v.url ??= url;
-      bien();
-    };
-  });
-  vigilia = v;
+/// Una por cada botón pulsado, por la posición de su recuadro: la dirección que
+/// se espera, el nombre para el archivo y lo que se ve llegar.
+const vigilias = new Map();
+
+function vigilar({ indice, nombre, esperada, ms }) {
+  const v = { nombre, esperada, hasta: Date.now() + ms };
+  v.algo = new Promise((bien) => (v.avisar = bien));
+  v.baja = new Promise((bien) => (v.bajando = bien));
+  vigilias.set(indice, v);
   return { ok: true };
 }
 
-async function vigilado() {
-  const v = vigilia;
-  await Promise.race([v?.hecho, new Promise((r) => setTimeout(r, 8000))]);
-  if (vigilia === v) vigilia = null;
-  return { url: v?.url ?? null };
+/// De qué botón es lo que llega de [direcciones]: del que esperaba una de ellas
+/// o de uno que no sabía cuál. [aSolas], del único que espera algo.
+function vigiliaDe(direcciones, aSolas) {
+  const libres = [...vigilias.values()].filter((v) => v.descarga === undefined && v.hasta > Date.now());
+  const justa = libres.find((v) => v.esperada && direcciones.includes(v.esperada));
+  if (justa) return justa;
+  return libres.length === 1 && (aSolas || !libres[0].esperada) ? libres[0] : null;
 }
 
-chrome.downloads.onCreated.addListener((d) => {
-  const url = d.finalUrl || d.url;
-  if (!vigilia || !delSitio(url)) return;
-  vigilia.avisar(url);
-  // El archivo lo pide el complemento para guardarlo en su actuado: no hace
-  // falta que quede también en la carpeta de descargas.
-  chrome.downloads.cancel(d.id).then(() => chrome.downloads.erase({ id: d.id })).catch(() => {});
-});
+const descargas = new Map();
+/// De qué botón es la descarga [d], o nulo si no la pidió ninguno.
+function duenaDe(d) {
+  if (!descargas.has(d.id)) {
+    const buscar = async () => {
+      if (!delPj(d) || !(await leer())) return null;
+      const direcciones = [d.url, d.finalUrl];
+      for (let i = 0; i < 15; i++) {
+        const v = vigiliaDe(direcciones, i === 14);
+        if (v) {
+          v.descarga = d.id;
+          v.url = d.finalUrl || d.url;
+          v.avisar();
+          v.bajando();
+          return v;
+        }
+        // El aviso de la página puede llegar un poco después que la descarga.
+        await plazo(100);
+      }
+      return null;
+    };
+    descargas.set(d.id, buscar());
+  }
+  return descargas.get(d.id);
+}
+chrome.downloads.onCreated.addListener((d) => void duenaDe(d));
 
-/// Una pestaña que abrió ese botón: interesa su dirección y se cierra.
-function esDeLaVigilia(tab, url) {
-  if (!vigilia || !delSitio(url)) return false;
-  vigilia.avisar(url);
-  chrome.tabs.remove(tab).catch(() => {});
+const TIPOS = { 'application/msword': 'doc', 'application/rtf': 'rtf', 'text/rtf': 'rtf', 'image/jpeg': 'jpg', 'image/png': 'png' };
+function extension(d) {
+  const suya = /\.(pdf|docx?|rtf|odt|xlsx?|jpe?g|png|zip)$/i.exec(d.filename)?.[1];
+  return suya?.toLowerCase() ?? TIPOS[d.mime] ?? 'pdf';
+}
+// Con su nombre en una carpeta propia, luego se sabe de qué actuado es cada uno.
+chrome.downloads.onDeterminingFilename.addListener((d, sugerir) => {
+  if (!delPj(d)) return;
+  duenaDe(d).then(
+    (v) => (v ? sugerir({ filename: `${v.nombre}.${extension(d)}`, conflictAction: 'uniquify' }) : sugerir()),
+    () => sugerir(),
+  );
   return true;
-}
-chrome.tabs.onUpdated.addListener((id, cambio) => {
-  if (vigilia?.pestana === id) esDeLaVigilia(id, cambio.url);
 });
+
+/// Una pestaña que abrió un botón: puede ser el archivo, que entonces empieza a
+/// bajar, o una página.
+function verPestana(id, url) {
+  if (!vigilias.size || !DEL_PJ.test(url ?? '')) return;
+  const v = vigiliaDe([url], true);
+  if (!v) return;
+  v.url = url;
+  v.pestana = id;
+  v.avisar();
+}
+chrome.tabs.onUpdated.addListener(async (id, cambio) => {
+  if (cambio.url && vigilias.size && !(await leer())?.pestanas.includes(id)) verPestana(id, cambio.url);
+});
+
+/// Espera a que la descarga termine: { nombre } o { fallo }.
+async function terminada(id) {
+  for (let i = 0; i < 240; i++) {
+    const [d] = await chrome.downloads.search({ id });
+    if (!d) return { fallo: 'la descarga se canceló' };
+    if (d.state === 'complete') return d.fileSize === 0 ? { fallo: 'el archivo está vacío' } : { nombre: d.filename.split(/[\\/]/).at(-1) };
+    if (d.state === 'interrupted') return { fallo: /^USER/.test(d.error) ? 'la descarga se canceló' : `el navegador no pudo descargarlo (${d.error})` };
+    await plazo(500);
+  }
+  return { fallo: 'la descarga sigue sin terminar en el navegador' };
+}
+
+/// Qué llegó tras pulsar el botón [indice]: { url, descarga, nombre } o
+/// { url, pestana }. Nulo si en [ms] no llegó nada.
+async function vigilado({ indice, ms, soloDescarga }, remitente) {
+  const v = vigilias.get(indice);
+  if (!v) return null;
+  v.hasta = Date.now() + ms;
+  await Promise.race([soloDescarga ? v.baja : v.algo, espera(ms)]);
+  if (v.descarga === undefined && v.pestana !== undefined && !soloDescarga) await Promise.race([v.baja, plazo(2500)]);
+  const olvidar = () => vigilias.get(indice) === v && vigilias.delete(indice);
+  if (v.descarga === undefined) {
+    if (v.pestana !== undefined && !soloDescarga) return { url: v.url, pestana: v.pestana };
+    olvidar();
+    return null;
+  }
+  const fin = await terminada(v.descarga);
+  // La pestaña que se abrió para bajarlo pudo tapar esta ventana.
+  if (v.pestana !== undefined) await chrome.windows.update(remitente.tab.windowId, { focused: true }).catch(() => {});
+  olvidar();
+  return { url: v.url, descarga: v.descarga, pestana: v.pestana, ...fin };
+}
+
+/// El archivo ya está en Bufete: sobran la copia y la pestaña que lo trajo.
+async function soltar({ descarga, pestana }) {
+  if (descarga !== undefined) {
+    await chrome.downloads.removeFile(descarga).catch(() => {});
+    await chrome.downloads.erase({ id: descarga }).catch(() => {});
+  }
+  if (pestana !== undefined) await chrome.tabs.remove(pestana).catch(() => {});
+  return { ok: true };
+}
+
+/// Pide un documento que está en otra dirección del Poder Judicial.
+async function bajar({ url }) {
+  if (!/^https?:/.test(url) || !DEL_PJ.test(url)) return null;
+  const r = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(60000) });
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  let texto = '';
+  for (let i = 0; i < bytes.length; i += 32768) texto += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  const cabecera = (c) => r.headers.get(c) ?? '';
+  return { estado: r.status, tipo: cabecera('content-type'), adjunto: cabecera('content-disposition'), url: r.url, datos: btoa(texto) };
+}
+
+/// Lo que puede tardar se atiende aparte, sin parar los demás mensajes.
+const APARTE = {
+  espera: ({ ms }) => plazo(Math.min(Number(ms) || 0, 5000)).then(() => ({ ok: true })),
+  vigilar,
+  vigilado,
+  rendirse: ({ indice }) => (vigilias.get(indice)?.avisar(), { ok: true }),
+  soltar,
+  bajar,
+};
 
 async function deLaApp(m, remitente) {
   const c = await leer();
@@ -184,10 +294,13 @@ async function deLaApp(m, remitente) {
       return { ok: true };
     case 'parar':
     case 'preguntar_boton':
-      // Lo que quedaba por descargar ya no se espera, o hay que preguntar a la
-      // persona cuál es el botón. La ventana sigue abierta.
-      if (c?.id === m.id) await chrome.tabs.sendMessage(c.lector, { tipo: m.tipo, id: c.id }).catch(() => {});
+    case 'guardado': {
+      // Lo que quedaba por descargar ya no se espera, hay que preguntar a la
+      // persona cuál es el botón, o un archivo ya se guardó.
+      const { canal: _, de: __, ...mensaje } = m;
+      if (c?.id === m.id) await chrome.tabs.sendMessage(c.lector, mensaje).catch(() => {});
       return { ok: true };
+    }
     default:
       return { error: 'Mensaje desconocido.' };
   }
@@ -200,12 +313,11 @@ async function delCej(m, remitente) {
   if (m.tipo === 'inicio') return { id: c.id, numero: c.numero, parte: c.parte };
   if (m.id !== c.id) return null;
   if (m.tipo === 'ancho') return ensanchar(c, remitente.tab.windowId, m.volver);
-  if (m.tipo === 'vigilar') return vigilar();
   if (m.tipo === 'parte') {
     await guardar({ ...c, parte: m.parte });
     return { ok: true };
   }
-  if (m.tipo === 'detalle' || m.fase === 'identidad') await guardar({ ...c, lector: remitente.tab.id });
+  if (m.tipo === 'detalle' || m.fase === 'identidad') await guardar({ ...c, lector: remitente.tab.id, leido: m.tipo === 'detalle' });
   const { de: _, ...mensaje } = m;
   await aLaApp(c, m.tipo === 'detalle' ? { ...mensaje, parte: c.parte } : mensaje);
   return { ok: true };
@@ -213,12 +325,11 @@ async function delCej(m, remitente) {
 
 chrome.runtime.onMessage.addListener((m, remitente, responder) => {
   if (!remitente.tab || (m?.de !== 'app' && m?.de !== 'cej')) return false;
-  if (m.de === 'cej' && m.tipo === 'espera') {
-    setTimeout(() => responder({ ok: true }), Math.min(Number(m.ms) || 0, 5000));
-    return true;
-  }
-  if (m.de === 'cej' && m.tipo === 'vigilado') {
-    vigilado().then(responder);
+  if (m.de === 'cej' && Object.hasOwn(APARTE, m.tipo)) {
+    (async () => {
+      if (!(await leer())?.pestanas.includes(remitente.tab.id)) return null;
+      return APARTE[m.tipo](m, remitente);
+    })().then(responder, () => responder(null));
     return true;
   }
   enSerie(() => (m.de === 'app' ? deLaApp(m, remitente) : delCej(m, remitente))).then(
@@ -230,13 +341,11 @@ chrome.runtime.onMessage.addListener((m, remitente, responder) => {
 
 // El CEJ puede abrir el detalle en otra pestaña: también es de la consulta.
 chrome.tabs.onCreated.addListener((tab) => {
-  if (vigilia) {
-    vigilia.pestana = tab.id;
-    if (esDeLaVigilia(tab.id, tab.pendingUrl || tab.url)) return;
-  }
+  verPestana(tab.id, tab.pendingUrl || tab.url);
   enSerie(async () => {
     const c = await leer();
-    if (c?.pestanas.includes(tab.openerTabId)) await guardar({ ...c, pestanas: [...c.pestanas, tab.id] });
+    // Con el detalle ya leído, las que se abran son de sus documentos.
+    if (c && !c.leido && c.pestanas.includes(tab.openerTabId)) await guardar({ ...c, pestanas: [...c.pestanas, tab.id] });
   });
 });
 

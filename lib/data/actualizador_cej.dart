@@ -113,11 +113,26 @@ class CambiosCej {
   /// Cuántos actuados tienen archivo en el CEJ; nulo si no se sabe.
   int? ofrecidos;
 
+  /// Por qué no llegó el archivo de un movimiento.
+  final Map<MovimientoCej, String> sinLlegar = {};
+
+  /// Lo que falló sin ser de un movimiento en particular.
+  final List<String> avisos = [];
+
   /// Documentos que no se pudieron traer, con el motivo.
-  final List<String> fallidos = [];
+  List<String> get fallidos => [
+    for (final MapEntry(:key, :value) in sinLlegar.entries)
+      '${nombreDocumentoCej(key, '').replaceFirst(RegExp(r'\.$'), '')}: $value',
+    ...avisos,
+  ];
+
+  /// Los que el navegador dejó en la carpeta de descargas, por el nombre con el
+  /// que quedaron: falta que la persona los elija.
+  final Map<String, (Actuacion, MovimientoCej)> enComputadora = {};
 
   /// Archivos que siguen en el CEJ: no cabían en esta vez o se dejaron.
-  int sinTraer = 0;
+  final Set<MovimientoCej> porTraer = {};
+  int get sinTraer => porTraer.length;
 
   /// La persona desmarcó traer los archivos.
   bool sinPedir = false;
@@ -131,6 +146,11 @@ class CambiosCej {
 
   /// Hay archivos que la persona tendría que bajar por su cuenta.
   bool get aMano => fallidos.isNotEmpty;
+
+  void _llego(MovimientoCej m) {
+    sinLlegar.remove(m);
+    porTraer.remove(m);
+  }
 
   bool get sinNovedades => nuevos.isEmpty && estado == null && especialista == null && documentos == 0;
 }
@@ -210,6 +230,9 @@ class ActualizadorCej extends ChangeNotifier {
 
   int get maximo => cola.length == 1 ? maximoDocumentos : maximoEnCola;
 
+  @visibleForTesting
+  String? get idConsulta => _id;
+
   int _indice = 0;
   int get indice => _indice;
   Expediente get actual => cola[_indice];
@@ -232,12 +255,16 @@ class ActualizadorCej extends ChangeNotifier {
   CambiosCej? _cambios;
   DetalleCej? _leido;
   Map<int, (Actuacion, MovimientoCej)> _pedidos = {};
+
+  /// Los que faltan, pedidos o no, por la posición de su recuadro.
+  Map<int, (Actuacion, MovimientoCej)> _faltan = {};
   int _seguidos = 0;
 
   /// La persona cerró la ventana del CEJ.
   bool _cerrada = false;
 
-  /// Al terminar, la ventana del CEJ sigue ahí, en el detalle del expediente.
+  /// Al terminar, la ventana del CEJ sigue ahí, en el detalle del expediente:
+  /// lo que la persona baje en ella se guarda igual en su actuado.
   bool sigueAbierta = false;
 
   void iniciar() {
@@ -279,7 +306,7 @@ class ActualizadorCej extends ChangeNotifier {
     _cerrado = true;
     _escucha?.cancel();
     _espera?.cancel();
-    if (_id != null) canal.enviar({'tipo': 'cerrar', 'id': _id});
+    if (_id != null && !sigueAbierta) canal.enviar({'tipo': 'cerrar', 'id': _id});
     super.dispose();
   }
 
@@ -294,7 +321,9 @@ class ActualizadorCej extends ChangeNotifier {
   void _consultar() {
     final n = NumeroCej.leer(actual.autos);
     _cambios = null;
+    _leido = null;
     _pedidos = {};
+    _faltan = {};
     documentosPedidos = 0;
     _seguidos = 0;
     _cerrada = false;
@@ -329,8 +358,10 @@ class ActualizadorCej extends ChangeNotifier {
       _indice++;
       return _consultar();
     }
-    if (!sigueAbierta) canal.enviar({'tipo': 'cerrar', 'id': _id});
-    _id = null;
+    if (!sigueAbierta) {
+      canal.enviar({'tipo': 'cerrar', 'id': _id});
+      _id = null;
+    }
     _pasar(FaseCej.terminado);
   }
 
@@ -345,10 +376,20 @@ class ActualizadorCej extends ChangeNotifier {
           _pasar(f, m['detalle'] as String?);
           if (f == FaseCej.identidad) ponerIdentidad();
         case 'detalle':
-          if (_cambios == null) await _registrar(m);
+          if (_cambios == null) {
+            await _registrar(m);
+          } else if (_fase == FaseCej.terminado && _faltan.isNotEmpty) {
+            // Volvió al detalle, por ejemplo tras una verificación del CEJ.
+            canal.enviar({
+              'tipo': 'documentos',
+              'id': _id,
+              'indices': [..._faltan.keys.take(maximo)],
+            });
+          }
         case 'documento':
           await _guardarDocumento(m);
         case 'documentos_fin':
+          if (m['informe'] case final String informe) _cambios?.informe = informe;
           _terminarActual();
         case 'botones':
           if (_fase == FaseCej.sinBoton) {
@@ -358,6 +399,11 @@ class ActualizadorCej extends ChangeNotifier {
           if (_fase == FaseCej.sinBoton) await _confirmarSinArchivos();
         case 'cerrada':
           _cerrada = true;
+          if (_fase == FaseCej.terminado) {
+            sigueAbierta = false;
+            _id = null;
+            return notifyListeners();
+          }
           // Lo leído ya está guardado: solo faltaban archivos.
           if (_cambios != null) {
             _terminarActual();
@@ -366,7 +412,8 @@ class ActualizadorCej extends ChangeNotifier {
           }
         case 'fallo':
           if (_cambios != null) {
-            _cambios!.fallidos.add('${m['detalle']}');
+            if (_fase == FaseCej.terminado) return;
+            _cambios!.avisos.add('${m['detalle']}');
             _terminarActual();
           } else {
             _pasar(FaseCej.detenido, '${m['detalle']}');
@@ -390,7 +437,7 @@ class ActualizadorCej extends ChangeNotifier {
     if (sigueAbierta && documentosPedidos == 0) {
       canal.enviar({'tipo': 'documentos', 'id': _id, 'indices': const <int>[]});
     }
-    c.sinTraer += _pedidos.length;
+    c.porTraer.addAll([for (final (_, m) in _pedidos.values) m]);
     _pedidos = {};
     _siguiente();
   }
@@ -481,21 +528,25 @@ class ActualizadorCej extends ChangeNotifier {
     try {
       if (conArchivo != null) faltan = await repo.archivosPorTraer(e.id, d.lectura.movimientos, conArchivo);
     } on ErrorDatos catch (error) {
-      cambios.fallidos.add(error.mensaje);
+      cambios.avisos.add(error.mensaje);
     }
     if (_cerrado || id != _id) return;
+    final pedidos = {for (final f in faltan) d.documentoDe(f.$2)!: f};
+    _faltan = {...pedidos};
     alGuardar?.call(e);
     if (!conDocumentos || faltan.isEmpty) {
       cambios
-        ..sinTraer = faltan.length
+        ..porTraer.addAll([for (final (_, m) in faltan) m])
         ..sinPedir = faltan.isNotEmpty;
       return _terminarActual();
     }
-    final pedidos = {for (final f in faltan) d.documentoDe(f.$2)!: f};
     // El botón que pulsó la persona va primero: si ese funciona, los demás también.
     final orden = {...?indices?.where(pedidos.containsKey), ...pedidos.keys}.take(maximo);
     _pedidos = {for (final i in orden) i: pedidos[i]!};
-    cambios.sinTraer = faltan.length - _pedidos.length;
+    cambios.porTraer.addAll([
+      for (final MapEntry(:key, :value) in pedidos.entries)
+        if (!_pedidos.containsKey(key)) value.$2,
+    ]);
     documentosPedidos = _pedidos.length;
     _pasar(FaseCej.documentos);
     canal.enviar({
@@ -505,52 +556,131 @@ class ActualizadorCej extends ChangeNotifier {
     });
   }
 
+  /// El actuado del recuadro [indice], si le falta su archivo. La persona puede
+  /// bajar uno que no se había pedido, o cuyo botón no se reconoció.
+  Future<(Actuacion, MovimientoCej)?> _actuadoDe(int indice) async {
+    if (_faltan[indice] case final f?) return f;
+    final leido = _leido;
+    if (leido == null) return null;
+    final d = leido.conBotonEn({...leido.conDocumento, indice});
+    final faltan = await repo.archivosPorTraer(
+      _cambios!.expediente.id,
+      d.lectura.movimientos,
+      d.conArchivo ?? const {},
+    );
+    return faltan.where((f) => d.documentoDe(f.$2) == indice).firstOrNull;
+  }
+
   Future<void> _guardarDocumento(Map<Object?, Object?> m) async {
     final cambios = _cambios;
-    final pedido = _pedidos.remove((m['indice'] as num?)?.toInt());
-    if (cambios == null || pedido == null) return;
+    final indice = (m['indice'] as num?)?.toInt();
+    if (cambios == null || indice == null) return;
+    final id = _id;
+    final esperado = _pedidos.remove(indice);
+    // Para que lo cuente en la ventana del CEJ.
+    void contestar([Map<String, Object?> r = const {}]) =>
+        canal.enviar({'tipo': 'guardado', 'id': id, 'indice': indice, 'ok': r['error'] == null, ...r});
+
+    final (Actuacion, MovimientoCej)? pedido;
+    try {
+      pedido = esperado ?? await _actuadoDe(indice);
+    } on ErrorDatos catch (e) {
+      return contestar({'error': e.mensaje});
+    }
+    if (pedido == null) return contestar({'ya': true});
     final (acto, mov) = pedido;
     try {
-      final datos = m['datos'] as String?;
-      if (datos == null) throw ErrorDatos('${m['error'] ?? 'el CEJ no entregó el archivo'}');
-      final bytes = base64Decode(datos);
-      final ext = extensionPorContenido(bytes, m['nombre'] as String? ?? '');
-      if (ext == null) throw const ErrorDatos('el CEJ entregó un archivo de tipo desconocido');
-      final archivo = await repo.subirArchivo(
-        expedienteId: cambios.expediente.id,
-        nombre: nombreDocumentoCej(mov, ext),
-        bytes: bytes,
-        categoria: mov.esEscrito ? CategoriaArchivo.escrito : CategoriaArchivo.resolucion,
-        fecha: mov.fecha,
-        notas: mov.sumilla,
-        actuacionId: acto.id,
-      );
-      cambios.traidos.add((mov, archivo));
-      _seguidos = 0;
-      // Si esto falla, la próxima vez se ve que el actuado ya tiene su archivo.
-      await repo.marcarArchivoCej(acto.id, ArchivoEnCej.traido).catchError((Object _) {});
-      alGuardar?.call(cambios.expediente);
+      if (m['disco'] case final String nombre) {
+        cambios.enComputadora[_claveNombre(nombre)] = pedido;
+        cambios._llego(mov);
+        _seguidos = 0;
+        contestar();
+      } else {
+        final datos = m['datos'] as String?;
+        if (datos == null) throw ErrorDatos('${m['error'] ?? 'el CEJ no entregó el archivo'}');
+        await _ponerEnActuado(cambios, pedido, base64Decode(datos), m['nombre'] as String? ?? '');
+        _faltan.remove(indice);
+        _seguidos = 0;
+        contestar();
+      }
     } catch (e) {
+      final motivo = e is ErrorDatos ? e.mensaje : 'no se pudo guardar';
+      if (m['error'] == null) contestar({'error': motivo});
       _seguidos++;
-      cambios.fallidos.add(
-        '${nombreDocumentoCej(mov, '').replaceFirst(RegExp(r'\.$'), '')}: '
-        '${e is ErrorDatos ? e.mensaje : 'no se pudo guardar'}',
-      );
+      cambios
+        ..porTraer.remove(mov)
+        ..sinLlegar[mov] = motivo;
       await repo.marcarArchivoCej(acto.id, ArchivoEnCej.fallido).catchError((Object _) {});
       alGuardar?.call(cambios.expediente);
       if (_seguidos >= _fallosSeguidos && _pedidos.isNotEmpty) {
-        cambios.fallidos.add('Fallaron $_seguidos seguidos y no se pidieron más.');
+        cambios.avisos.add('Fallaron $_seguidos seguidos y no se pidieron más.');
         return _terminarActual();
       }
     }
-    // Pudo dejarse mientras se guardaba este.
+    // Pudo dejarse mientras se guardaba este, o bajarlo la persona después.
     if (resultados.contains(cambios)) {
       if (!_cerrado) notifyListeners();
     } else {
       _pasar(FaseCej.documentos);
     }
   }
+
+  Future<void> _ponerEnActuado(
+    CambiosCej cambios,
+    (Actuacion, MovimientoCej) pedido,
+    Uint8List bytes,
+    String nombre,
+  ) async {
+    final (acto, mov) = pedido;
+    final ext = extensionPorContenido(bytes, nombre);
+    if (ext == null) throw const ErrorDatos('el CEJ entregó un archivo de tipo desconocido');
+    final archivo = await repo.subirArchivo(
+      expedienteId: cambios.expediente.id,
+      nombre: nombreDocumentoCej(mov, ext),
+      bytes: bytes,
+      categoria: mov.esEscrito ? CategoriaArchivo.escrito : CategoriaArchivo.resolucion,
+      fecha: mov.fecha,
+      notas: mov.sumilla,
+      actuacionId: acto.id,
+    );
+    cambios
+      ..traidos.add((mov, archivo))
+      .._llego(mov);
+    // Si esto falla, la próxima vez se ve que el actuado ya tiene su archivo.
+    await repo.marcarArchivoCej(acto.id, ArchivoEnCej.traido).catchError((Object _) {});
+    alGuardar?.call(cambios.expediente);
+  }
+
+  /// Pone en su actuado los [archivos] que la persona eligió de su carpeta de
+  /// descargas. Devuelve los que no son de ninguno, o por qué no se guardaron.
+  Future<List<String>> adjuntarDescargados(
+    CambiosCej cambios,
+    List<({String nombre, Uint8List bytes})> archivos,
+  ) async {
+    final dudas = <String>[];
+    for (final a in archivos) {
+      final clave = _claveNombre(a.nombre);
+      final pedido = cambios.enComputadora[clave];
+      if (pedido == null) {
+        dudas.add('${a.nombre}: no es de los que se acaban de descargar');
+        continue;
+      }
+      try {
+        await _ponerEnActuado(cambios, pedido, a.bytes, a.nombre);
+        cambios.enComputadora.remove(clave);
+        _faltan.removeWhere((_, f) => f.$1.id == pedido.$1.id);
+      } catch (e) {
+        dudas.add('${a.nombre}: ${e is ErrorDatos ? e.mensaje : 'no se pudo guardar'}');
+      }
+    }
+    if (!_cerrado) notifyListeners();
+    return dudas;
+  }
 }
+
+/// El nombre sin extensión ni el « (1)» que añade el navegador al repetirse.
+String _claveNombre(String nombre) =>
+    nombre.replaceFirst(RegExp(r'\.\w{1,5}$'), '').replaceFirst(RegExp(r'\s*\(\d+\)$'), '').toLowerCase();
 
 /// Una frase con lo que cambió: «3 movimientos nuevos · 2 archivos».
 String resumenCej(CambiosCej c) => [
