@@ -602,7 +602,7 @@ class _ArchivosTraidos extends ConsumerWidget {
     final nota = TextStyle(fontSize: 13, color: t.tenue);
     if (c.traidos.isEmpty) {
       final texto = switch (c.ofrecidos) {
-        0 => 'Este expediente no tiene archivos para descargar en el CEJ.',
+        0 when c.sinLeer == 0 => 'Este expediente no tiene archivos para descargar en el CEJ.',
         final n? when c.sinTraer == 0 && c.fallidos.isEmpty && c.enComputadora.isEmpty =>
           n == 1
               ? 'El único archivo que ofrece el CEJ ya estaba en su actuado.'
@@ -685,6 +685,9 @@ class _Faltantes extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lineas = [
+      if (c.sinLeer > 0)
+        '${c.sinLeer == 1 ? 'No se entendió 1 movimiento' : 'No se entendieron ${c.sinLeer} movimientos'} del CEJ y no '
+            'consta aquí. Copia el informe técnico y envíalo para corregirlo; mientras tanto, usa «Pegar movimientos».',
       if (c.sinBoton)
         'No se vio ningún «Descargar» en la página del CEJ. Si lo tiene, actualiza solo este expediente y muéstrale el '
             'botón en la ventana del CEJ.',
@@ -705,7 +708,11 @@ class _Faltantes extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            c.aMano ? 'Archivos que no llegaron' : 'Archivos por traer',
+            c.sinLeer > 0
+                ? 'Quedó algo sin leer'
+                : c.aMano
+                ? 'Archivos que no llegaron'
+                : 'Archivos por traer',
             style: TextStyle(fontWeight: FontWeight.w600, color: color),
           ),
           for (final l in lineas)
@@ -713,7 +720,8 @@ class _Faltantes extends StatelessWidget {
               padding: const EdgeInsets.only(top: 4),
               child: Text(l, style: TextStyle(color: color, fontSize: 13)),
             ),
-          if (c.aMano || c.sinBoton) Align(alignment: Alignment.centerLeft, child: _CopiarInforme(c.informe)),
+          if (c.aMano || c.sinBoton || c.sinLeer > 0)
+            Align(alignment: Alignment.centerLeft, child: _CopiarInforme(c.informe)),
         ],
       ),
     );

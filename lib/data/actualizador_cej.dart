@@ -134,6 +134,9 @@ class CambiosCej {
   final Set<MovimientoCej> porTraer = {};
   int get sinTraer => porTraer.length;
 
+  /// Recuadros del CEJ que no se entendieron: sus movimientos no constan.
+  int sinLeer = 0;
+
   /// La persona desmarcó traer los archivos.
   bool sinPedir = false;
 
@@ -389,7 +392,7 @@ class ActualizadorCej extends ChangeNotifier {
         case 'documento':
           await _guardarDocumento(m);
         case 'documentos_fin':
-          if (m['informe'] case final String informe) _cambios?.informe = informe;
+          _ponerInforme(m['informe']);
           _terminarActual();
         case 'botones':
           if (_fase == FaseCej.sinBoton) {
@@ -473,7 +476,8 @@ class ActualizadorCej extends ChangeNotifier {
     final parte = (m['parte'] as String?)?.trim();
     // Que no se vea ningún «Descargar» no quiere decir que no lo haya: puede ser
     // que no se reconozca.
-    final dudoso = (d.conArchivo?.isEmpty ?? false) && !(sinArchivos?.call(e) ?? false);
+    final hayBoton = (d.conArchivo?.isNotEmpty ?? false) || d.sinLeer.any((b) => b.documento);
+    final dudoso = d.conArchivo != null && !hayBoton && !(sinArchivos?.call(e) ?? false);
     final conArchivo = dudoso ? null : d.conArchivo;
     var nuevos = const <MovimientoCej>[];
     final novedades = await conAgenda(repo, e.id, autorId: autorId, () async {
@@ -500,8 +504,9 @@ class ActualizadorCej extends ChangeNotifier {
             novedades: novedades,
           )
           ..sinBoton = dudoso
-          ..informe = m['informe'] as String?;
+          ..sinLeer = d.sinLeer.length;
     _leido = d;
+    _ponerInforme(m['informe']);
     if (dudoso) {
       alGuardar?.call(e);
       // Al actualizar varios no se detiene la cola por esto.
@@ -510,6 +515,16 @@ class ActualizadorCej extends ChangeNotifier {
       return canal.enviar({'tipo': 'preguntar_boton', 'id': id});
     }
     await _pedirArchivos();
+  }
+
+  /// El informe del complemento, con las etiquetas de los recuadros que no se
+  /// entendieron. Sin ningún dato del expediente.
+  void _ponerInforme(Object? informe) {
+    if (informe is! String) return;
+    _cambios?.informe = [
+      informe,
+      for (final b in _leido?.sinLeer.take(3) ?? const <BloqueCej>[]) '--- Sin leer: ${etiquetasDe(b.texto)}',
+    ].join('\n');
   }
 
   /// Pide los archivos que falten en los actuados, no solo los de lo nuevo:
@@ -562,6 +577,7 @@ class ActualizadorCej extends ChangeNotifier {
     if (_faltan[indice] case final f?) return f;
     final leido = _leido;
     if (leido == null) return null;
+    if (!leido.origen.containsValue(indice)) throw const ErrorDatos('no se entendió ese movimiento del CEJ');
     final d = leido.conBotonEn({...leido.conDocumento, indice});
     final faltan = await repo.archivosPorTraer(
       _cambios!.expediente.id,

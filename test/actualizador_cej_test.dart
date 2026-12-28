@@ -502,6 +502,48 @@ void main() {
     expect((a.fase, a.sigueAbierta), (FaseCej.terminado, false));
   });
 
+  test('las resoluciones que antes se perdían aparecen, con su archivo', () async {
+    // Registrado con una versión anterior: solo el escrito, y sin archivo.
+    final viejo = leerTextoCej(_escrito).movimientos;
+    await repo.registrarRevisionCej(exp('e1'), movimientos: viejo, conArchivo: {});
+    expect((await acto('ESCRITO')).documento, ArchivoEnCej.ninguno);
+
+    final a = actualizar(['e1'], sinArchivos: (_) => true);
+    canal.responder(
+      _detalle(_e1, textos: [_tres.replaceFirst('Fecha de Resolución', 'Fecha de ResoluciÃ³n'), _escrito]),
+    );
+    await reposo();
+    expect(a.fase, FaseCej.documentos);
+    expect(canal.enviados.last['indices'], [0]);
+    canal
+      ..responder({'tipo': 'documento', 'indice': 0, 'datos': _pdf})
+      ..responder({'tipo': 'documentos_fin'});
+    await reposo();
+    final c = a.resultados.single;
+    expect(([for (final m in c.nuevos) m.resolucion], c.documentos, c.sinLeer).toString(), '([TRES], 1, 0)');
+    expect((await acto('TRES')).documento, ArchivoEnCej.traido);
+  });
+
+  test('un movimiento que no se entiende se avisa y no se confunde con «no tiene archivos»', () async {
+    final a = actualizar(['e1']);
+    final m = _detalle(_e1, textos: [_escrito, 'Día:\tonce\nActo:\tAUTO\nSumilla:\tPRIVADO'])
+      ..['informe'] = 'Recuadros: 2';
+    canal.responder(m);
+    await reposo();
+    final c = a.resultados.single;
+    expect((a.fase, c.sinLeer, c.sinBoton), (FaseCej.terminado, 1, false));
+    expect(c.informe, 'Recuadros: 2\n--- Sin leer: D<ed>a: | Acto: | Sumilla:');
+
+    // Si la persona baja ese archivo, se le dice que no hay dónde ponerlo.
+    final b = actualizar(['e1'], dejarAbierta: true);
+    canal.responder(m);
+    await reposo();
+    expect(b.sigueAbierta, isTrue);
+    canal.responder({'tipo': 'documento', 'indice': 1, 'datos': _pdf});
+    await reposo();
+    expect(canal.acuses.single, {'indice': 1, 'ok': false, 'error': 'no se entendió ese movimiento del CEJ'});
+  });
+
   test('si vuelve al detalle con algo pendiente, se pide otra vez', () async {
     final a = actualizar(['e1']);
     canal.responder(_detalle(_e1));

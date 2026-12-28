@@ -418,6 +418,8 @@ ActoLeido leerActo(Actuacion a) {
     resolucion = cabeza.where((p) => RegExp(r'^Res', caseSensitive: false).hasMatch(p)).firstOrNull;
     acto = cabeza.where((p) => p != resolucion).firstOrNull;
     texto = corte < 0 ? '' : texto.substring(corte + 3).replaceFirst(RegExp(r'\s*\(fojas [^)]*\)$'), '');
+    // Quién del juzgado lo subió al sistema no dice nada del proceso.
+    texto = texto.replaceFirst(RegExp(r'\b(INGRESADO|DESCARGADO) POR:.*$', caseSensitive: false), '').trim();
     resolucion = resolucion
         ?.replaceFirst(RegExp(r'^Res(oluci[oó]n)?\.?\s*(N[°º.]*\s*)?', caseSensitive: false), '')
         .trim();

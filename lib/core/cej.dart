@@ -145,6 +145,7 @@ class MovimientoCej {
     this.acto,
     this.fojas,
     this.sumilla,
+    this.sumillaPrevia,
     this.descripcion,
     this.proveido,
     this.ingreso = false,
@@ -156,6 +157,9 @@ class MovimientoCej {
   final String? acto;
   final String? fojas;
   final String? sumilla;
+
+  /// Cómo se leyó la sumilla en versiones anteriores, si era distinta.
+  final String? sumillaPrevia;
   final String? descripcion;
   final DateTime? proveido;
 
@@ -169,16 +173,22 @@ class MovimientoCej {
   ///
   /// El número de resolución de un escrito no cuenta: el CEJ lo completa
   /// después, cuando el juzgado lo provee, y el escrito sigue siendo el mismo.
-  String get clave => _huella(esEscrito ? null : resolucion);
+  String get clave => _huella(esEscrito ? null : resolucion, sumilla);
 
-  /// Las claves con las que pudo registrarse: la de ahora y la que tenía un
-  /// escrito cuando su número de resolución sí contaba.
-  List<String> get claves => [clave, if (esEscrito && resolucion != null) _huella(resolucion)];
+  /// Las claves con las que pudo registrarse: la de ahora, la que tenía un
+  /// escrito cuando su número de resolución sí contaba y las de la sumilla como
+  /// se leía antes.
+  List<String> get claves => [
+    for (final s in [sumilla, ?sumillaPrevia]) ...[
+      _huella(esEscrito ? null : resolucion, s),
+      if (esEscrito && resolucion != null) _huella(resolucion, s),
+    ],
+  ];
 
   /// Si ya está entre las claves [registradas].
   bool registradoEn(Set<String> registradas) => claves.any(registradas.contains);
 
-  String _huella(String? resolucion) {
+  String _huella(String? resolucion, String? sumilla) {
     final base = [
       '${fecha.year}-${fecha.month}-${fecha.day}',
       resolucion,
@@ -253,56 +263,77 @@ class LecturaCej {
   bool get vacia => movimientos.isEmpty && cabecera.isEmpty;
 }
 
-/// Etiquetas del CEJ y el campo al que corresponden.
+/// Etiquetas del CEJ y el campo al que corresponden. El asterisco es una letra
+/// con tilde o un signo: el CEJ no la envía siempre igual («Resolución»,
+/// «ResoluciÃ³n», «Resoluci?n»).
 const _etiquetasMovimiento = {
-  'fecha de resolucion': 'fecha',
-  'fecha de resolución': 'fecha',
+  'fecha de resoluci*n': 'fecha',
   'fecha de ingreso': 'ingreso',
-  'resolucion': 'resolucion',
-  'resolución': 'resolucion',
-  'tipo de notificacion': 'notificacion',
-  'tipo de notificación': 'notificacion',
+  'resoluci*n': 'resolucion',
+  'tipo de notificaci*n': 'notificacion',
   'acto': 'acto',
   'fojas': 'fojas',
   'folios': 'fojas',
   'fojas/folios': 'fojas',
-  'proveido': 'proveido',
-  'proveído': 'proveido',
+  'prove*do': 'proveido',
   'sumilla': 'sumilla',
-  'descripcion de usuario': 'descripcion',
-  'descripción de usuario': 'descripcion',
+  'descripci*n de usuario': 'descripcion',
   'descargado/notificado': null,
   'descargado': null,
+  // Las cédulas de cada resolución: no son datos del movimiento.
+  'destinatario': null,
+  'anexo(s)': null,
+  'fecha de env*o': null,
+  'forma de entrega': null,
 };
 
 const _etiquetasCabecera = {
-  'expediente n°': 'expediente',
-  'expediente nº': 'expediente',
-  'expediente n.°': 'expediente',
+  'expediente n*': 'expediente',
   'expediente': 'expediente',
-  'organo jurisdiccional': 'organo',
-  'órgano jurisdiccional': 'organo',
+  '*rgano jurisdiccional': 'organo',
   'distrito judicial': 'distrito',
   'juez': 'juez',
   'especialista legal': 'especialista',
   'fecha de inicio': 'inicio',
   'proceso': 'proceso',
-  'observacion': null,
-  'observación': null,
+  'observaci*n': null,
   'especialidad': 'especialidad',
   'materia(s)': 'materia',
   'materia': 'materia',
   'estado': 'estado',
   'etapa procesal': 'etapa',
-  'fecha conclusion': 'conclusion',
-  'fecha conclusión': 'conclusion',
-  'ubicacion': 'ubicacion',
-  'ubicación': 'ubicacion',
-  'motivo conclusion': null,
-  'motivo conclusión': null,
+  'fecha conclusi*n': 'conclusion',
+  'ubicaci*n': 'ubicacion',
+  'motivo conclusi*n': null,
 };
 
-final _fecha = RegExp(r'(\d{1,2})/(\d{1,2})/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?');
+final _etiquetas = [
+  for (final (tabla, movimiento) in [(_etiquetasMovimiento, true), (_etiquetasCabecera, false)])
+    for (final MapEntry(key: nombre, value: campo) in tabla.entries)
+      (
+        patron: RegExp(
+          '^${RegExp.escape(nombre).replaceAll(r'\*', r'[^\s:]{0,5}')}\\s*(?::(.*))?\$'.replaceAll(' ', r'\s+'),
+          caseSensitive: false,
+        ),
+        campo: campo,
+        movimiento: movimiento,
+      ),
+];
+
+// Los bytes de una letra con tilde, leídos por separado.
+const _windows1252 = {'‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '‰': 0x89, 'š': 0x9A, 'œ': 0x9C};
+final _dobleCodificacion = RegExp('([ÂÃ])([\u0080-\u00BF‘’“”‰šœ])');
+final _invisibles = RegExp('[\u00AD\u200B-\u200F\u2060\uFEFF]');
+
+/// El texto sin letras mal codificadas («Ã³» por «ó») ni caracteres invisibles.
+String _sano(String s) => s
+    .replaceAllMapped(_dobleCodificacion, (m) {
+      final segundo = _windows1252[m[2]!] ?? m[2]!.codeUnitAt(0);
+      return String.fromCharCode((m[1] == 'Ã' ? 0xC0 : 0x80) | segundo & 0x3F);
+    })
+    .replaceAll(_invisibles, '');
+
+final _fecha = RegExp(r'\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?');
 
 DateTime? _leerFecha(String? s) {
   if (s == null) return null;
@@ -315,6 +346,9 @@ DateTime? _leerFecha(String? s) {
   return f.month == mes ? f : null;
 }
 
+/// La sumilla como se leía antes, para reconocer lo ya registrado.
+const _previa = 'sumilla previa';
+
 String? _limpio(String? s) {
   final v = s?.replaceAll(RegExp(r'\s+'), ' ').trim();
   // El CEJ escribe «-------» cuando no hay dato.
@@ -326,27 +360,19 @@ String? _limpio(String? s) {
 /// misma línea («Acto: DECRETO») o en líneas separadas.
 LecturaCej leerTextoCej(String texto) {
   // Las tablas copiadas del navegador separan las celdas con tabuladores.
-  final lineas = texto
+  final lineas = _sano(texto)
       .replaceAll('\r', '')
       .split(RegExp(r'[\n\t]'))
       .map((l) => l.replaceAll('\u00a0', ' ').trim())
       .where((l) => l.isNotEmpty)
       .toList();
 
-  // Etiquetas más largas primero: «fecha de resolución» antes que «resolución».
-  final etiquetas = [
-    for (final e in _etiquetasMovimiento.entries) (e.key, e.value, true),
-    for (final e in _etiquetasCabecera.entries) (e.key, e.value, false),
-  ]..sort((a, b) => b.$1.length - a.$1.length);
-
   /// Etiqueta al principio de la línea, seguida de «:» o del final de línea.
   ({String? campo, String? valor, bool movimiento})? etiqueta(String linea) {
-    final l = linea.toLowerCase();
-    for (final (k, campo, movimiento) in etiquetas) {
-      if (!l.startsWith(k)) continue;
-      final resto = linea.substring(k.length).trimLeft();
-      if (resto.isEmpty) return (campo: campo, valor: null, movimiento: movimiento);
-      if (resto.startsWith(':')) return (campo: campo, valor: _limpio(resto.substring(1)), movimiento: movimiento);
+    for (final e in _etiquetas) {
+      if (e.patron.firstMatch(linea) case final m?) {
+        return (campo: e.campo, valor: _limpio(m[1]), movimiento: e.movimiento);
+      }
     }
     return null;
   }
@@ -355,6 +381,7 @@ LecturaCej leerTextoCej(String texto) {
   final cabecera = <String, String>{};
   final movimientos = <MovimientoCej>[];
   Map<String, String>? actual;
+  String? abierta;
 
   void cerrar() {
     final m = actual;
@@ -372,9 +399,18 @@ LecturaCej leerTextoCej(String texto) {
       acto: m['acto'],
       fojas: m['fojas'],
       sumilla: m['sumilla'],
+      sumillaPrevia: m[_previa] == m['sumilla'] ? null : m[_previa],
       descripcion: m['descripcion'],
       proveido: _leerFecha(m['proveido']),
     ));
+  }
+
+  // Antes se pegaba a la sumilla todo lo que venía detrás, también las cédulas.
+  void anotarPrevia(String linea) {
+    final m = actual;
+    if (m != null && m.containsKey('sumilla') && !linea.contains(':')) {
+      m[_previa] = _limpio('${m[_previa] ?? m['sumilla']} $linea')!;
+    }
   }
 
   for (var i = 0; i < lineas.length; i++) {
@@ -383,13 +419,16 @@ LecturaCej leerTextoCej(String texto) {
       // Continuación de una sumilla larga.
       final m = actual;
       if (m != null && m.containsKey('sumilla') && !lineas[i].contains(':')) {
-        m['sumilla'] = _limpio('${m['sumilla']} ${lineas[i]}')!;
+        anotarPrevia(lineas[i]);
+        if (abierta == 'sumilla') m['sumilla'] = _limpio('${m['sumilla']} ${lineas[i]}')!;
       }
       continue;
     }
+    abierta = e.campo;
     var valor = e.valor;
     if (valor == null && i + 1 < lineas.length && etiqueta(lineas[i + 1]) == null) {
       valor = _limpio(lineas[++i]);
+      if (e.campo == null && valor != null) anotarPrevia(valor);
     }
     final campo = e.campo;
     if (campo == null || valor == null) continue;
@@ -423,9 +462,13 @@ typedef BloqueCej = ({String texto, bool documento});
 /// Lo que trae el complemento. [origen] dice de qué recuadro salió cada
 /// movimiento de la lectura, y [conDocumento], cuáles se pueden descargar.
 class DetalleCej {
-  const DetalleCej(this.lectura, {this.origen = const {}, this.conDocumento = const {}});
+  const DetalleCej(this.lectura, {this.origen = const {}, this.conDocumento = const {}, this.sinLeer = const []});
 
   final LecturaCej lectura;
+
+  /// Los recuadros que no se entendieron. Hay que decirlo: puede faltar una
+  /// resolución.
+  final List<BloqueCej> sinLeer;
 
   /// Clave del movimiento → posición de su recuadro en la página.
   final Map<String, int> origen;
@@ -441,7 +484,7 @@ class DetalleCej {
         };
 
   /// La misma lectura, con el botón en los recuadros [indices].
-  DetalleCej conBotonEn(Set<int> indices) => DetalleCej(lectura, origen: origen, conDocumento: indices);
+  DetalleCej conBotonEn(Set<int> indices) => DetalleCej(lectura, origen: origen, conDocumento: indices, sinLeer: sinLeer);
 
   /// Posición del recuadro de [m], si tiene documento.
   int? documentoDe(MovimientoCej m) {
@@ -459,9 +502,13 @@ DetalleCej leerDetalleCej({required String cabecera, List<BloqueCej> bloques = c
   final origen = <String, int>{};
   final conDocumento = <int>{};
   final movimientos = <MovimientoCej>[];
+  final sinLeer = <BloqueCej>[];
   for (final (i, b) in bloques.indexed) {
-    final m = leerTextoCej(b.texto).movimientos.firstOrNull;
-    if (m == null) continue;
+    final m = leerTextoCej(b.texto).movimientos.firstOrNull ?? _leerComoSea(b.texto);
+    if (m == null) {
+      sinLeer.add(b);
+      continue;
+    }
     if (origen[m.clave] case final previo?) {
       // El mismo movimiento repetido: vale el recuadro que trae el archivo.
       if (b.documento && !conDocumento.contains(previo)) {
@@ -479,8 +526,46 @@ DetalleCej leerDetalleCej({required String cabecera, List<BloqueCej> bloques = c
     LecturaCej(movimientos: movimientos, cabecera: leerTextoCej(cabecera).cabecera),
     origen: origen,
     conDocumento: conDocumento,
+    sinLeer: sinLeer,
   );
 }
+
+/// Con cada valor en la línea de su etiqueta, si venían en líneas separadas.
+String _enPares(String texto) => texto.contains('\t') ? texto : texto.replaceAll(RegExp(r':\s*\n'), ':\t');
+
+/// Un recuadro cuya fecha no lleva ninguna de las etiquetas conocidas: vale la
+/// de la primera que empiece por «Fecha» o, si no hay, la primera casilla que
+/// sea una fecha. Las de las cédulas, que van al final, no cuentan.
+MovimientoCej? _leerComoSea(String texto) {
+  final pares = [
+    for (final l in _enPares(_sano(texto)).split('\n'))
+      if (l.split('\t') case [final nombre, ...final valor]) (nombre.trim().toLowerCase(), valor.join(' ')),
+  ];
+  final suyos = pares.takeWhile((p) => !RegExp('^(destinatario|anexo|fecha de env)').hasMatch(p.$1)).toList();
+  DateTime? sola(String s) => s.trim().length > 20 ? null : _leerFecha(s);
+  final fecha = [
+    ...suyos.where((p) => p.$1.startsWith('fecha')),
+    ...suyos,
+  ].map((p) => sola(p.$2)).nonNulls.firstOrNull;
+  if (fecha == null) return null;
+  String dos(int n) => '$n'.padLeft(2, '0');
+  final m = leerTextoCej(
+    'Fecha de Resolución:\t${dos(fecha.day)}/${dos(fecha.month)}/${fecha.year} ${dos(fecha.hour)}:${dos(fecha.minute)}\n'
+    '$texto',
+  ).movimientos.firstOrNull;
+  return m?.acto == null && m?.sumilla == null ? null : m;
+}
+
+/// Las etiquetas de un recuadro, sin sus valores: para saber qué cambió en el
+/// CEJ. Lo que no es una letra corriente va con su código.
+String etiquetasDe(String texto) => [
+  for (final l in _enPares(texto).split('\n').take(30))
+    if (l.contains('\t'))
+      l
+          .split('\t')
+          .first
+          .replaceAllMapped(RegExp(r'[^\x20-\x7E]'), (m) => '<${m[0]!.codeUnitAt(0).toRadixString(16)}>'),
+].join(' | ');
 
 const _particulas = {'de', 'del', 'la', 'las', 'los', 'san', 'santa', 'y', 'e', 'da', 'dos', 'van', 'von'};
 final _formaSocietaria = RegExp(

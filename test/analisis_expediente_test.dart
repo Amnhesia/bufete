@@ -18,6 +18,7 @@ Analisis leer(
   String hoy = '2026-11-12',
   String titulo = 'Proceso',
   String? autos,
+  String? cejEstado,
 }) {
   var res = 0;
   final actos = <Actuacion>[];
@@ -44,6 +45,7 @@ Analisis leer(
       autos: autos,
       apertura: DateTime(2026),
       posicion: posicion,
+      cejEstado: cejEstado,
     ),
     // En la app llegan del más reciente al más antiguo.
     actos.reversed.toList(),
@@ -285,6 +287,23 @@ void main() {
       // Con la sentencia pendiente ya no hay abandono.
       final s = leer('Civil', 'Conocimiento', _actora, ['2026-07-20 | DECRETO | AUTOS PARA SENTENCIAR']);
       expect(propios(s), ['impulso 2026-11-12 (opcional)']);
+    });
+
+    test('el nombre de quien subió el actuado no cambia la lectura', () {
+      String ver(String fin) => leer('Civil', 'Conocimiento', _demandada, [
+        '2026-11-03 | DECRETO | TÉNGASE PRESENTE$fin',
+      ]).lecturas.first.titular;
+      expect(ver('. DESCARGADO POR: SENTENCIA APELACION, ANA'), ver(''));
+    });
+
+    test('si el CEJ lo da por archivado no se pide impulso', () {
+      const l = ['2025-02-03 | OFICIO | REMITE EXPEDIENTE', '2025-04-09 | AUTO | REMÍTANSE LOS ACTUADOS AL JUZGADO'];
+      expect(propios(leer('Civil', 'Abreviado', _actora, l)), ['impulso 2026-11-12 (opcional)']);
+      final a = leer('Civil', 'Abreviado', _actora, l, cejEstado: 'ARCHIVO DEFINITIVO · GENERAL');
+      expect(propios(a), isEmpty);
+      expect(a.etapa, Etapa.concluido);
+      expect(a.avisos.single, contains('ARCHIVO DEFINITIVO'));
+      expect(leer('Civil', 'Abreviado', _actora, l, cejEstado: 'EN TRÁMITE').avisos, isEmpty);
     });
 
     test('juicio de ejecución', () {

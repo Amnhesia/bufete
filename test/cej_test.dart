@@ -250,6 +250,78 @@ A SUS ANTECEDENTES
       expect(traido.single.clave, pegado.first.clave);
     });
 
+    test('una resolución se lee aunque el CEJ escriba su etiqueta de otra forma', () {
+      String recuadro(String etiqueta, {String fecha = '09/04/2025'}) =>
+          '$etiqueta:\t$fecha\nResolución:\tSIETE\nActo:\tAUTO\nSumilla:\tREMITIR LOS ACTUADOS';
+      final normal = leerTextoCej(recuadro('Fecha de Resolución')).movimientos.single;
+      for (final texto in [
+        recuadro('Fecha de Resolucion'),
+        recuadro('Fecha de ResoluciÃ³n'),
+        recuadro('Fecha de Resolucio\u0301n'),
+        recuadro('Fecha de Resoluci\ufffdn'),
+        recuadro('Fecha de Resoluci?n'),
+        recuadro('Fecha\u00a0de\u200b Resolución '),
+        recuadro('FECHA DE RESOLUCIÓN'),
+        recuadro('Fecha de Emisión'),
+        recuadro('Fecha'),
+        recuadro('Fecha de Resolución', fecha: '09-04-2025'),
+      ]) {
+        final d = leerDetalleCej(cabecera: '', bloques: [(texto: texto, documento: true)]);
+        expect(d.sinLeer, isEmpty, reason: texto);
+        expect(d.lectura.movimientos.single.clave, normal.clave, reason: texto);
+        expect(d.conArchivo, {normal.clave}, reason: texto);
+        expect(d.lectura.movimientos.single.fecha, DateTime(2025, 4, 9, 12), reason: texto);
+      }
+      // Una letra mal codificada tampoco se queda en los datos.
+      expect(leerTextoCej('Ã“rgano Jurisdiccional:\t1Â° JUZGADO DE CAÃ‘ETE').organo, '1° JUZGADO DE CAÑETE');
+    });
+
+    test('con una etiqueta desconocida no se toma la fecha de la cédula ni la de la sumilla', () {
+      DateTime? fecha(String texto) => leerDetalleCej(
+        cabecera: '',
+        bloques: [(texto: texto, documento: true)],
+      ).lectura.movimientos.firstOrNull?.fecha;
+      const resto = 'Acto:\tAUTO\nSumilla:\tAUDIENCIA EL 20/06/2025 A LAS 09:00\nDestinatario:\tX\nFecha de envio:\t11/04/2025';
+      expect(fecha('Día:\t09/04/2025\n$resto'), DateTime(2025, 4, 9, 12));
+      expect(fecha('Día:\tonce\n$resto'), isNull);
+      expect(fecha('Fecha:\n09/04/2025\nActo:\nAUTO\nSumilla:\nREMITIR'), DateTime(2025, 4, 9, 12));
+    });
+
+    test('lo que no se entiende se dice, sin datos del expediente', () {
+      final d = leerDetalleCej(
+        cabecera: '',
+        bloques: [
+          (texto: 'Fecha de Resolución:\t15/12/2026\nActo:\tAUTO', documento: false),
+          (texto: 'Día:\tonce de marzo\nActo:\tAUTO\nSumilla:\tNOMBRE PRIVADO', documento: true),
+        ],
+      );
+      expect(d.lectura.movimientos, hasLength(1));
+      expect(d.sinLeer.single.documento, isTrue);
+      expect(etiquetasDe(d.sinLeer.single.texto), 'D<ed>a: | Acto: | Sumilla:');
+      expect(d.conBotonEn({1}).sinLeer, hasLength(1));
+    });
+
+    test('las cédulas de una resolución no se mezclan con su sumilla', () {
+      const base = 'Fecha de Resolución:\t09/04/2025\nResolución:\tSIETE\nActo:\tAUTO\nSumilla:\tREMITIR LOS ACTUADOS';
+      final m = leerTextoCej(
+        '$base\nDescripción de Usuario:\tDESCARGADO POR: X\nDestinatario:\tSOTO RUIZ, ANA\nAnexo(s):\tRES 7\n'
+        'Fecha de envio:\t11/04/2025 10:22\nForma de entrega:\tCasilla',
+      ).movimientos.single;
+      expect(m.sumilla, 'REMITIR LOS ACTUADOS');
+      expect(m.descripcion, 'DESCARGADO POR: X');
+      expect(m.fecha, DateTime(2025, 4, 9, 12));
+      // Quien ya la tenía registrada con las cédulas pegadas no la ve dos veces.
+      final antes = MovimientoCej(
+        fecha: m.fecha,
+        resolucion: 'SIETE',
+        acto: 'AUTO',
+        sumilla: 'REMITIR LOS ACTUADOS SOTO RUIZ, ANA RES 7 Casilla',
+        descripcion: 'DESCARGADO POR: X',
+      );
+      expect(m.clave, isNot(antes.clave));
+      expect(m.registradoEn({antes.clave}), isTrue);
+    });
+
     test('sin recuadros se lee la página entera', () {
       final d = leerDetalleCej(cabecera: '', pagina: _pegado);
       expect(d.lectura.movimientos, hasLength(3));

@@ -7,6 +7,7 @@
 library;
 
 import '../../data/modelos.dart';
+import '../cej.dart';
 import '../dias_habiles.dart';
 import '../formato.dart' as fmt;
 import '../plazos_legales.dart';
@@ -109,6 +110,10 @@ class _Motor {
     }
     _cerrar();
     _seguimientos();
+    if (archivadoEnCej(e.cejEstado)) {
+      etapa = Etapa.concluido;
+      avisos.add('El CEJ da este expediente por terminado: ${e.cejEstado}.');
+    }
     _inactividad();
     _ordenarDeberes();
     final ultimaDelOrgano = actos.lastIndexWhere((a) => a.delOrgano && !_repetidas.contains(a.id));
