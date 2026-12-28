@@ -9,6 +9,7 @@ import 'vias.dart';
 
 /// Lo más importante primero: decide el titular y el orden de la explicación.
 const _relevancia = [
+  Hecho.supremo,
   Hecho.casacionResuelta,
   Hecho.consultaAprobada,
   Hecho.sentenciaVista,
@@ -60,6 +61,8 @@ const _relevancia = [
   Hecho.investigacionConcluida,
   Hecho.prorrogaInvestigacion,
   Hecho.preliminares,
+  Hecho.instruccion,
+  Hecho.libertad,
   Hecho.prisionDenegada,
   Hecho.incompetencia,
   Hecho.apercibimientoEfectivo,
@@ -77,7 +80,7 @@ const _relevancia = [
   Hecho.archivo,
   Hecho.avocamiento,
   Hecho.subsanado, //
-  Hecho.deposito, Hecho.correccion, Hecho.conocimiento, Hecho.actoAdministrativo, Hecho.presente,
+  Hecho.deposito, Hecho.correccion, Hecho.conocimiento, Hecho.actoAdministrativo, Hecho.decision, Hecho.presente,
 ];
 
 List<Hecho> _porRelevancia(Set<Hecho> hs) => [
@@ -91,6 +94,24 @@ String enOracion(String s) {
   return t.isEmpty ? t : t[0].toUpperCase() + t.substring(1);
 }
 
+String _minuscula(String s) => s.isEmpty ? s : s[0].toLowerCase() + s.substring(1);
+
+/// Qué es un acto del que la sumilla no dice nada más.
+String _claseDeActo(String acto) => switch (acto) {
+  '' => 'Actuado',
+  _ when acto.startsWith('NOTA') => 'Nota del juzgado',
+  _ when acto.startsWith('RAZON') => 'Razón del secretario',
+  _ when acto.startsWith('CONSTANCIA') => 'Constancia',
+  _ when RegExp('^(AUTO|DECRETO|OFICIO|ACTA)\$').hasMatch(acto) => enOracion(acto),
+  _ when RegExp('^(PROVEIDO|PROVIDENCIA)').hasMatch(acto) => 'Decreto',
+  _ when acto.startsWith('RESOLUCION') => 'Resolución',
+  _ when acto.startsWith('DISPOSICION') => 'Disposición',
+  _ => enOracion(acto),
+};
+
+bool _deJuzgado(String acto) =>
+    RegExp('^(AUTO|DECRETO|PROVEIDO|PROVIDENCIA|RESOLUCION|DISPOSICION|ACTA|SENTENCIA)').hasMatch(acto);
+
 /// En dos o tres palabras, qué es el actuado.
 String titularDe(ActoLeido a) {
   switch (a.origen) {
@@ -99,13 +120,25 @@ String titularDe(ActoLeido a) {
     case OrigenActo.escrito:
       final c = a.escritos.where((c) => c != ClaseEscrito.otro).take(2).map((c) => c.etiqueta).toList();
       return c.isEmpty
-          ? 'Escrito'
+          ? a.tema?.titulo ?? 'Escrito'
           : c.length == 1
           ? c.first
           : '${c.first} y ${c.last.toLowerCase()}';
     case OrigenActo.organo:
       final h = _porRelevancia(a.hechos);
-      if (h.isEmpty) return 'Sin reconocer';
+      if (h.isEmpty) return a.tema?.titulo ?? _claseDeActo(a.acto);
+      if (h.first == Hecho.presente || h.first == Hecho.decision) {
+        return a.tema?.titulo ?? (_deJuzgado(a.acto) || a.acto.isEmpty ? h.first.etiqueta : _claseDeActo(a.acto));
+      }
+      if ((h.first == Hecho.pedidoDenegado || h.first == Hecho.pedidoConcedido || h.first == Hecho.libertad) &&
+          a.tema != null) {
+        final t = a.tema!.titulo;
+        if (h.first == Hecho.libertad) return t;
+        return '${h.first.etiqueta}: ${_minuscula(t.replaceFirst(RegExp('^Sobre (la|una|un|las|los|el) '), ''))}';
+      }
+      if (h.first == Hecho.casacionResuelta && RegExp(r'\bHA(BER|Y) NULIDAD EN').hasMatch(a.normal)) {
+        return 'Recurso de nulidad resuelto';
+      }
       if (h.first == Hecho.sentencia && a.fallo != null) return 'Sentencia: ${a.fallo!.etiqueta.toLowerCase()}';
       if (h.first == Hecho.sentenciaVista && a.fallo != null) {
         return 'Segunda instancia: ${a.fallo!.etiqueta.toLowerCase()}';
@@ -121,7 +154,8 @@ String titularDe(ActoLeido a) {
 /// Por qué toca hacer algo, citando el actuado.
 String motivoDe(ActoLeido a) {
   final quien = a.resolucion == null ? 'Actuado' : 'Res. ${a.resolucion}';
-  return '$quien del ${fmt.fecha(a.fecha)}: ${titularDe(a).toLowerCase()}.';
+  final donde = a.delArchivo ? ' Sale de leer su archivo: compruébalo.' : '';
+  return '$quien del ${fmt.fecha(a.fecha)}: ${titularDe(a).toLowerCase()}.$donde';
 }
 
 String _aQuien(Destino? d, Via via) => switch (d) {
@@ -152,10 +186,19 @@ String explicar(ActoLeido a, Via via, Posicion? posicion, {bool proveido = false
     case OrigenActo.organo:
       final hs = _porRelevancia(a.hechos);
       if (hs.isEmpty) {
-        final t = a.terminos;
-        return t.isEmpty
-            ? 'La sumilla no alcanza para saber qué decide. Abre el documento y léelo.'
-            : 'La sumilla no alcanza para saber qué decide, pero menciona un plazo de ${t.first}. Abre el documento y léelo.';
+        return [
+          if (a.tema case final t?)
+            t.explicacion
+          else if (a.normal == a.acto)
+            'El CEJ no trae la sumilla de este actuado.'
+          else if (_soloFormula.hasMatch(a.normal))
+            'La sumilla no dice qué se decide.'
+          else
+            'No encaja en ninguna regla de plazos: lee la sumilla completa.',
+          if (a.tema == null && a.acto.startsWith('AUTO')) 'Un auto suele poder apelarse en pocos días.',
+          if (a.terminos.isNotEmpty) 'Menciona un plazo de ${a.terminos.first}.',
+          _dondeLeerlo(a),
+        ].join(' ');
       }
       final frases = <String>[];
       for (final h in hs) {
@@ -166,6 +209,21 @@ String explicar(ActoLeido a, Via via, Posicion? posicion, {bool proveido = false
       return frases.join(' ');
   }
 }
+
+/// «Auto: se resuelve», «Decreto: resolución número ocho»…: solo la fórmula.
+final _soloFormula = RegExp(
+  r'^([A-Z ]+\. )?((RES(OLUCION|UELVE|UELVO)?|N|NRO|NUMERO|SE|DISPONE|DECLAR\w*|VISTOS?|AUTOS?|CONSIDERANDO|SOLICITADO|LO|LA|EL|POR|Y|'
+  r'ESC(RITO)?|DEMANDANTE|DEMANDAD[AO]|UNO|DOS|TRES|CUATRO|CINCO|SEIS|SIETE|OCHO|NUEVE|DIEZ|ONCE|DOCE|TRECE|CATORCE|QUINCE|DIECI\w+|VEINT\w+|TREINTA|CUARENTA)\b|[^A-Z])+$',
+);
+
+/// Dónde ver lo que la sumilla no dice.
+String _dondeLeerlo(ActoLeido a) => switch (a.archivo) {
+  _ when a.ilegible => 'Su archivo no se pudo leer solo, por ejemplo porque es un escaneo: ábrelo y léelo.',
+  ArchivoEnCej.traido => 'Abre su archivo y léelo.',
+  ArchivoEnCej.pendiente || ArchivoEnCej.fallido => 'Falta traer su archivo: pulsa «Actualizar».',
+  ArchivoEnCej.ninguno => 'El CEJ no ofrece su archivo: míralo en tu casilla electrónica o en el juzgado.',
+  null => 'Abre el documento y léelo.',
+};
 
 String? _frase(Hecho h, ActoLeido a, Via via, Posicion? p) {
   final resultado = switch (a.fallo) {
@@ -228,6 +286,12 @@ String? _frase(Hecho h, ActoLeido a, Via via, Posicion? p) {
     Hecho.recursoDenegado => 'El recurso no pasa.',
     Hecho.casacionConcedida => 'Se concede el recurso de casación y el expediente va a la Corte Suprema.',
     Hecho.agravioConcedido => 'El expediente va al Tribunal Constitucional.',
+    Hecho.supremo =>
+      'Ya resolvió el Tribunal Constitucional: no cabe otro recurso en el país. Lee qué hay que cumplir.',
+    Hecho.casacionResuelta when RegExp(r'\bHA(BER|Y) NULIDAD EN').hasMatch(a.normal) =>
+      RegExp(r'\bNO HA(BER|Y) NULIDAD').hasMatch(a.normal)
+          ? 'La Corte Suprema mantuvo la sentencia: queda firme.'
+          : 'La Corte Suprema cambió la sentencia. Lee en qué parte.',
     Hecho.casacionResuelta =>
       RegExp(r'\bINFUNDAD|NO CASAR').hasMatch(a.normal)
           ? 'La Corte Suprema desestimó la casación: queda firme la sentencia de segunda instancia.'
@@ -284,6 +348,10 @@ String? _frase(Hecho h, ActoLeido a, Via via, Posicion? p) {
     Hecho.plazoAmpliado => 'Se concede más plazo.',
     Hecho.pedidoDenegado => 'No se concede lo que se había pedido.',
     Hecho.pedidoConcedido => 'Se concede lo que se había pedido.',
+    Hecho.instruccion =>
+      'Empieza el proceso penal con el código antiguo. Revisa los cargos y la medida dictada contra el procesado.',
+    Hecho.libertad => a.tema?.explicacion ?? 'Se dispone la libertad. Haz seguimiento al oficio que va al penal.',
+    Hecho.decision => a.tema?.explicacion ?? 'El juzgado decide algo que no abre un plazo por sí mismo.',
     Hecho.preliminares =>
       'El fiscal investiga si hay base para formalizar. La ley da 60 días, que el fiscal puede ampliar según el caso.',
     Hecho.formalizacion => 'Empieza la investigación preparatoria, ya con control del juez.',
@@ -302,7 +370,11 @@ String? _frase(Hecho h, ActoLeido a, Via via, Posicion? p) {
     Hecho.actoAdministrativo => 'Resolución de la entidad.',
     Hecho.viaAgotada => 'Ya no hay más recursos ante la entidad: queda la demanda contencioso administrativa.',
     Hecho.coactiva => 'La entidad exige el pago por la vía coactiva.',
-    Hecho.presente => 'Resolución de trámite: no abre ningún plazo.',
+    Hecho.presente =>
+      a.tema?.explicacion ??
+          (_deJuzgado(a.acto) || a.acto.isEmpty
+              ? 'Resolución de trámite: no abre ningún plazo.'
+              : 'Movimiento interno del expediente: no abre ningún plazo.'),
   };
 }
 

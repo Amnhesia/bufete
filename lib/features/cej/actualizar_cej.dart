@@ -787,6 +787,10 @@ class _Lectura extends ConsumerWidget {
           const SizedBox(height: 2),
           Text(ultimo.explicacion, style: const TextStyle(fontSize: 13.5)),
           PasosBreves(e.id),
+          if (c.leyendo) ...[
+            const SizedBox(height: 8),
+            Text('Leyendo sus archivos…', style: TextStyle(fontSize: 13, color: t.tenue)),
+          ],
           if (a.posicion == null || a.posicionDeducida != null) ...[const SizedBox(height: 12), PreguntaPosicion(e, a)],
           if (agenda != null || c.novedades.error != null) ...[
             const SizedBox(height: 12),

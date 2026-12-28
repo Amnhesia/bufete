@@ -70,6 +70,7 @@ class PanelAnalisis extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = Tonos.of(context);
+    ref.watch(lecturaArchivosProvider(e.id));
     final a = ref.watch(analisisProvider(e.id));
     if (a == null || !e.activo) return const SizedBox.shrink();
     final agenda = _agendaDe(ref, e.id);
@@ -823,6 +824,25 @@ class LineaLectura extends ConsumerWidget {
             ),
             style: TextStyle(fontSize: 13, color: l.reconocido ? t.tenue : t.aviso),
           ),
+          if (l.acto.delArchivo)
+            Tooltip(
+              message: actuacion.extracto!,
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    const TextSpan(text: 'Dice su archivo: '),
+                    TextSpan(
+                      text: '«${actuacion.extracto}»',
+                      style: const TextStyle(fontStyle: FontStyle.italic),
+                    ),
+                  ],
+                ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: t.tenue),
+              ),
+            ),
           for (final d in suyos)
             Padding(
               padding: const EdgeInsets.only(top: 2),

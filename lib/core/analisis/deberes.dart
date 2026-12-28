@@ -173,7 +173,13 @@ class Deber {
 
 /// Un actuado con lo que significa y lo que obliga a hacer.
 class LecturaActo {
-  const LecturaActo({required this.acto, required this.titular, required this.explicacion, required this.deberes});
+  const LecturaActo({
+    required this.acto,
+    required this.titular,
+    required this.explicacion,
+    required this.deberes,
+    this.repetida = false,
+  });
 
   final ActoLeido acto;
 
@@ -182,9 +188,13 @@ class LecturaActo {
   final String explicacion;
   final List<Deber> deberes;
 
+  /// Una nota a mano sobre un actuado que ya está en el historial.
+  final bool repetida;
+
   bool get reconocido =>
       acto.origen == OrigenActo.nota ||
       acto.hechos.isNotEmpty ||
+      (acto.origen == OrigenActo.escrito && acto.tema != null) ||
       (acto.escritos.isNotEmpty && !acto.escritos.contains(ClaseEscrito.otro));
 }
 
@@ -219,7 +229,7 @@ class Analisis {
   final List<String> avisos;
 
   /// Último actuado del proceso, sin contar las notas internas.
-  LecturaActo? get ultimo => lecturas.where((l) => l.acto.origen != OrigenActo.nota).firstOrNull;
+  LecturaActo? get ultimo => lecturas.where((l) => l.acto.origen != OrigenActo.nota && !l.repetida).firstOrNull;
 
   /// Lo que le toca al cliente, o podría tocarle.
   /// Lo optativo que ya venció no cuenta: no queda nada que decidir.

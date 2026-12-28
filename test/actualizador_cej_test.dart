@@ -9,6 +9,7 @@ import 'package:bufete/data/repositorio_demo.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Hace de complemento: guarda lo que pide la aplicación y responde a mano.
@@ -480,7 +481,8 @@ void main() {
       canal.responder({'tipo': 'documento', 'indice': i, 'datos': base64Encode(utf8.encode('%PDF-1.4 $i'))});
     }
     await reposo();
-    expect((c.fallidos.length, c.sinTraer, c.documentos, avisos), (0, 0, 2, 2));
+    expect((c.fallidos.length, c.sinTraer, c.documentos), (0, 0, 2));
+    expect(avisos, greaterThanOrEqualTo(2));
     expect([(await acto('TRES')).documento, (await acto('UNO')).documento], everyElement(ArchivoEnCej.traido));
 
     // Otra vez el mismo, y uno cuyo botón no se había reconocido.
@@ -500,6 +502,32 @@ void main() {
     canal.responder({'tipo': 'cerrada'});
     await reposo();
     expect((a.fase, a.sigueAbierta), (FaseCej.terminado, false));
+  });
+
+  test('si la sumilla no dice qué se decide, se lee el archivo que se acaba de traer', () async {
+    final pdf = pw.Document()
+      ..addPage(
+        pw.Page(build: (_) => pw.Text('RESOLUCIÓN NÚMERO TRES\nSE RESUELVE: DECLARAR FUNDADA la excepción deducida.')),
+      );
+    final a = actualizar(['e1']);
+    canal.responder(
+      _detalle(
+        _e1,
+        textos: ['Fecha de Resolución:\t15/12/2026\nResolución:\tTRES\nActo:\tAUTO\nSumilla:\tSE RESUELVE'],
+      ),
+    );
+    await reposo();
+    canal
+      ..responder({'tipo': 'documento', 'indice': 0, 'datos': base64Encode(await pdf.save())})
+      ..responder({'tipo': 'documentos_fin'});
+    await reposo();
+    final c = a.resultados.single;
+    for (var i = 0; c.leyendo && i < 100; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect((await acto('TRES')).extracto, 'DECLARAR FUNDADA la excepción deducida.');
+    expect(c.novedades.analisis!.lectura((await acto('TRES')).id)!.titular, 'Excepción fundada');
+    expect(c.novedades.nuevos, hasLength(1));
   });
 
   test('las resoluciones que antes se perdían aparecen, con su archivo', () async {

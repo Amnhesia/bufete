@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../core/archivos.dart';
 import '../core/cej.dart';
 import '../core/identidad_cej.dart';
+import 'lectura_archivos.dart';
 import 'modelos.dart';
 import 'novedades.dart';
 import 'repositorio.dart';
@@ -105,6 +106,9 @@ class CambiosCej {
 
   /// Qué significa lo nuevo y qué se marcó en la agenda.
   Novedades novedades;
+
+  /// Se están leyendo sus archivos, para saber lo que la sumilla no dice.
+  bool leyendo = false;
 
   /// Los archivos que se trajeron, cada uno con su movimiento.
   final List<(MovimientoCej, Archivo)> traidos = [];
@@ -250,7 +254,7 @@ class ActualizadorCej extends ChangeNotifier {
   int get documentosTraidos => documentosPedidos - _pedidos.length;
   final resultados = <CambiosCej>[];
 
-  StreamSubscription<Object?>? _escucha;
+  StreamSubscription<Object?>? _escucha, _lecturas;
   String? _id;
   bool _cerrado = false;
   Future<void> _trabajo = Future.value();
@@ -274,6 +278,13 @@ class ActualizadorCej extends ChangeNotifier {
     _escucha ??= canal.mensajes.listen((m) {
       // De uno en uno: un documento puede llegar mientras se guarda otro.
       _trabajo = _trabajo.then((_) => _recibir(m));
+    });
+    _lecturas ??= lecturasHechas.listen((l) {
+      final (de, id, n) = l;
+      final c = {...resultados, ?_cambios}.where((c) => c.expediente.id == id).lastOrNull;
+      if (c == null || !identical(de, repo)) return;
+      c.novedades = c.novedades.mas(n);
+      if (!_cerrado) notifyListeners();
     });
     _consultar();
   }
@@ -308,6 +319,7 @@ class ActualizadorCej extends ChangeNotifier {
   void dispose() {
     _cerrado = true;
     _escucha?.cancel();
+    _lecturas?.cancel();
     _espera?.cancel();
     if (_id != null && !sigueAbierta) canal.enviar({'tipo': 'cerrar', 'id': _id});
     super.dispose();
@@ -442,7 +454,21 @@ class ActualizadorCej extends ChangeNotifier {
     }
     c.porTraer.addAll([for (final (_, m) in _pedidos.values) m]);
     _pedidos = {};
+    unawaited(_leerArchivos(c));
     _siguiente();
+  }
+
+  /// Lo que la sumilla no dice se busca en los archivos, mientras se sigue con
+  /// el siguiente expediente. Si falla, se leerán al abrir el suyo.
+  Future<void> _leerArchivos(CambiosCej c) async {
+    c.leyendo = true;
+    try {
+      if (await leerArchivos(repo, c.expediente.id, autorId: autorId) != null) alGuardar?.call(c.expediente);
+    } on Object catch (e) {
+      debugPrint('No se pudieron leer los archivos: $e');
+    }
+    c.leyendo = false;
+    if (!_cerrado) notifyListeners();
   }
 
   Future<void> _registrar(Map<Object?, Object?> m) async {
@@ -636,6 +662,7 @@ class ActualizadorCej extends ChangeNotifier {
     // Pudo dejarse mientras se guardaba este, o bajarlo la persona después.
     if (resultados.contains(cambios)) {
       if (!_cerrado) notifyListeners();
+      if (m['datos'] != null) unawaited(_leerArchivos(cambios));
     } else {
       _pasar(FaseCej.documentos);
     }
@@ -690,6 +717,7 @@ class ActualizadorCej extends ChangeNotifier {
       }
     }
     if (!_cerrado) notifyListeners();
+    unawaited(_leerArchivos(cambios));
     return dudas;
   }
 }

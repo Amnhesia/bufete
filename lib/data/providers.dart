@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/analisis/analisis.dart';
 import '../core/dias_habiles.dart';
+import 'lectura_archivos.dart';
 import 'modelos.dart';
 import 'novedades.dart';
 import 'repositorio.dart';
@@ -77,6 +79,29 @@ final expedientesPorIdProvider = Provider<Map<String, Expediente>>((ref) => {
 
 final calendarioProcesalProvider = Provider<CalendarioProcesal>((ref) {
   return calendarioDe(ref.watch(ajustesProvider).value ?? const Ajustes());
+});
+
+/// Lee los archivos de los actuados cuya sumilla no basta: al abrir el
+/// expediente y cada vez que llega uno. Verdadero si se descubrió algo.
+final lecturaArchivosProvider = FutureProvider.autoDispose.family<bool, String>((ref, id) async {
+  // El contenedor sigue vivo aunque se salga del expediente a medias.
+  final c = ref.container;
+  final repo = ref.watch(repoProvider);
+  final autor = ref.watch(usuarioProvider)?.id;
+  try {
+    final archivos = await ref.watch(archivosProvider(id).future);
+    if (!archivos.any((a) => a.actuacionId != null)) return false;
+    if (await leerArchivos(repo, id, autorId: autor) == null) return false;
+  } on Object catch (e) {
+    // Solo falta una ayuda: se intentará al volver a abrirlo.
+    debugPrint('No se pudieron leer los archivos: $e');
+    return false;
+  }
+  c
+    ..invalidate(actuacionesProvider(id))
+    ..invalidate(actividadProvider)
+    ..invalidate(plazosProvider);
+  return true;
 });
 
 /// Lectura del expediente: qué dice cada actuado y qué toca hacer. Nula

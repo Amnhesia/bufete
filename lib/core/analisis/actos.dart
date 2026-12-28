@@ -8,6 +8,7 @@ library;
 
 import '../../data/modelos.dart';
 import 'lenguaje.dart';
+import 'temas.dart';
 
 /// Quién produjo el actuado.
 enum OrigenActo { organo, escrito, nota }
@@ -52,6 +53,7 @@ enum Hecho {
   recursoDenegado('Recurso denegado'),
   casacionConcedida('Concede la casación'),
   casacionResuelta('Casación resuelta'),
+  supremo('Tribunal Constitucional'),
   consultaAprobada('Consulta aprobada'),
   agravioConcedido('Concede el agravio constitucional'),
   elevado('Eleva los autos'),
@@ -110,13 +112,16 @@ enum Hecho {
   acusacionValida('Acusación saneada'),
   acusacionDevuelta('Devuelve la acusación al fiscal'),
   actorCivil('Actor civil constituido'),
+  instruccion('Abre instrucción'),
+  libertad('Ordena la libertad'),
   terminacionAnticipada('Terminación anticipada'),
   procesoInmediato('Proceso inmediato'),
   // Administrativo.
   actoAdministrativo('Resolución administrativa'),
   viaAgotada('Vía administrativa agotada'),
   coactiva('Ejecución coactiva'),
-  // Sin consecuencias.
+  // Sin consecuencias: de qué tratan lo dice su [Tema].
+  decision('Decisión del juzgado'),
   presente('De trámite');
 
   const Hecho(this.etiqueta);
@@ -296,6 +301,11 @@ class ActoLeido {
     this.efectoSuspensivo,
     this.manual = false,
     this.decidido = '',
+    this.acto = '',
+    this.tema,
+    this.archivo,
+    this.delArchivo = false,
+    this.ilegible = false,
   });
 
   final String id;
@@ -333,6 +343,21 @@ class ActoLeido {
   /// Anotado a mano en el historial, no traído del CEJ.
   final bool manual;
 
+  /// «AUTO», «DECRETO», «NOTA»…, como lo llama el CEJ.
+  final String acto;
+
+  /// De qué trata, si no abre plazos por sí mismo.
+  final Tema? tema;
+
+  /// Si su documento está aquí, falta traerlo o el CEJ no lo ofrece.
+  final ArchivoEnCej? archivo;
+
+  /// La sumilla no bastaba y se leyó la resolución adjunta.
+  final bool delArchivo;
+
+  /// Se miró el archivo y no se pudo sacar lo que decide.
+  final bool ilegible;
+
   /// A quién se dirige la parte del actuado que trata de [mandato]. El mismo
   /// decreto puede mandar una cosa a cada uno.
   Destino? destinoDe(RegExp mandato) {
@@ -341,28 +366,45 @@ class ActoLeido {
   }
 
   /// El mismo actuado, con la fecha de notificación que consta en otra parte.
-  ActoLeido conNotificacion(DateTime dia, {required bool casilla}) => ActoLeido._(
+  ActoLeido conNotificacion(DateTime dia, {required bool casilla}) =>
+      _con(this, notificado: dia, casilla: casilla, delArchivo: delArchivo);
+
+  /// Con el texto y los datos de [otro], que es el mismo actuado leído de otra
+  /// parte.
+  ActoLeido _con(
+    ActoLeido otro, {
+    Set<Hecho>? hechos,
+    DateTime? notificado,
+    bool? casilla,
+    Tema? tema,
+    required bool delArchivo,
+  }) => ActoLeido._(
     id: id,
     fecha: fecha,
     texto: texto,
-    normal: normal,
-    decidido: decidido,
+    normal: otro.normal,
+    decidido: otro.decidido,
     origen: origen,
-    hechos: hechos,
+    hechos: hechos ?? otro.hechos,
     escritos: escritos,
-    terminos: terminos,
-    notificado: dia,
-    casilla: casilla,
-    resolucion: resolucion,
-    citaciones: citaciones,
-    destino: destino,
+    terminos: otro.terminos,
+    notificado: notificado ?? this.notificado,
+    casilla: casilla ?? this.casilla,
+    resolucion: resolucion ?? otro.resolucion,
+    citaciones: otro.citaciones,
+    destino: otro.destino ?? destino,
     autor: autor,
     propio: propio,
-    asunto: asunto,
-    fallo: fallo,
-    apercibimiento: apercibimiento,
-    efectoSuspensivo: efectoSuspensivo,
+    asunto: otro.asunto ?? asunto,
+    fallo: otro.fallo ?? fallo,
+    apercibimiento: otro.apercibimiento ?? apercibimiento,
+    efectoSuspensivo: otro.efectoSuspensivo ?? efectoSuspensivo,
     manual: manual,
+    acto: acto,
+    tema: tema ?? otro.tema ?? this.tema,
+    archivo: archivo,
+    delArchivo: delArchivo,
+    ilegible: ilegible,
   );
 
   Citacion? get citacion => citaciones.firstOrNull;
@@ -406,8 +448,93 @@ final _sinRelevancia = RegExp(
   r'HONORARIOS|REVISION DEL|VISITA AL)',
 );
 
-/// Lee un actuado del historial.
+/// Lee un actuado del historial. Si la sumilla no basta y se tiene la parte
+/// resolutiva de su documento, se completa con ella.
 ActoLeido leerActo(Actuacion a) {
+  final sumilla = _leer(a);
+  final extracto = a.extracto ?? '';
+  if (extracto.isEmpty || !sumilla.delOrgano) return sumilla;
+  return _completar(sumilla, _leer(a, documento: extracto));
+}
+
+/// Si conviene mirar el documento: la sumilla no dice qué se decide, o se calla
+/// el plazo, la fecha o el sentido.
+bool faltaDocumento(Actuacion a) {
+  final s = _leer(a);
+  if (!s.delOrgano || _interno.hasMatch(s.acto)) return false;
+  return s.hechos.every(_generico.contains) ||
+      s.fallo == null && s.alguno(_conFallo) ||
+      s.tiene(Hecho.audienciaCitada) && s.citaciones.every((c) => c.fecha == null) ||
+      s.terminos.isEmpty && s.alguno(_conPlazo);
+}
+
+const _conFallo = {Hecho.sentencia, Hecho.sentenciaVista, Hecho.autoVista};
+
+/// Dicen poco: que hay un trámite, o que se decidió algo.
+const _generico = {Hecho.presente, Hecho.decision, Hecho.conocimiento, Hecho.actoAdministrativo};
+
+/// Los que mandan hacer algo en un plazo.
+const _conPlazo = {
+  Hecho.demandaInadmisible,
+  Hecho.contestacionInadmisible,
+  Hecho.escritoInadmisible,
+  Hecho.demandaAdmitida,
+  Hecho.mandatoEjecutivo,
+  Hecho.mandatoEjecucion,
+  Hecho.traslado,
+  Hecho.requerimiento,
+  Hecho.requerimientoPago,
+  Hecho.liquidacion,
+  Hecho.tasacion,
+  Hecho.pericia,
+  Hecho.plazoAmpliado,
+  Hecho.alegatos,
+};
+
+/// La sumilla manda: el documento solo cubre lo que ella calla.
+ActoLeido _completar(ActoLeido s, ActoLeido d) {
+  if (s.hechos.every(_generico.contains)) {
+    // Un oficio o una nota no deciden, diga lo que diga lo que llevan adjunto.
+    if (_interno.hasMatch(s.acto)) return s;
+    if (d.hechos.any((h) => !_generico.contains(h))) return s._con(d, delArchivo: true);
+    final tema = s.tema == null || s.tema!.dudoso ? d.tema : null;
+    if (tema == null || tema.dudoso) return s;
+    return s._con(s, hechos: s.hechos.isEmpty ? d.hechos : s.hechos, tema: tema, delArchivo: true);
+  }
+  final comunes = s.hechos.intersection(d.hechos);
+  final faltaFallo = s.fallo == null && d.fallo != null && s.alguno(_conFallo);
+  final faltaFecha =
+      s.citaciones.every((c) => c.fecha == null) && d.citaciones.any((c) => c.fecha != null && c.conHora);
+  final faltaPlazo = s.terminos.isEmpty && d.terminos.isNotEmpty && comunes.any(_conPlazo.contains);
+  if (!faltaFallo && !faltaFecha && !faltaPlazo) return s;
+  // Los hechos siguen siendo los de la sumilla, salvo la audiencia que fija.
+  return s._con(d, hechos: {...s.hechos, if (faltaFecha) Hecho.audienciaCitada}, delArchivo: true);
+}
+
+/// Actos que dejan constancia o llevan el expediente de un sitio a otro: no
+/// deciden nada, aunque nombren una sentencia.
+final _interno = RegExp(
+  r'^(NOTA|OFICIO|RAZON|CONSTANCIA|CARGO|INFORME|CERTIFICA\w*|NOTIFICACION|CEDULA|LEGAJO|GUIA|HOJA|DICTAMEN|OPINION|VOTO|REMISION|ENTREGA|'
+  r'RECEPCION|EXHORTO|CUADERNO|PARTE|BOLETIN|LISTADO|ESCANEO|DIGITALIZACION)\b',
+);
+
+/// Lo que uno de esos actos sí puede contar.
+const _deInternos = {
+  Hecho.elevado,
+  Hecho.bajada,
+  Hecho.enDespacho,
+  Hecho.audienciaCitada,
+  Hecho.audienciaFrustrada,
+  Hecho.audienciaRealizada,
+  Hecho.remateConvocado,
+  Hecho.notificacionFallida,
+  Hecho.edictos,
+  Hecho.deposito,
+  Hecho.avocamiento,
+  Hecho.pericia,
+};
+
+ActoLeido _leer(Actuacion a, {String? documento}) {
   var texto = a.texto.trim();
   String? acto, resolucion;
   final cej = a.delCej || texto.startsWith('CEJ · ');
@@ -415,8 +542,13 @@ ActoLeido leerActo(Actuacion a) {
     // «CEJ · AUTO · Res. CUATRO — sumilla. descripción (fojas 3)».
     final corte = texto.indexOf(' — ');
     final cabeza = (corte < 0 ? texto : texto.substring(0, corte)).split(' · ').skip(1).toList();
-    resolucion = cabeza.where((p) => RegExp(r'^Res', caseSensitive: false).hasMatch(p)).firstOrNull;
-    acto = cabeza.where((p) => p != resolucion).firstOrNull;
+    // El acto va primero, y puede llamarse también «RESOLUCIÓN».
+    if (cabeza.length > 1) {
+      (acto, resolucion) = (cabeza.first, cabeza.last);
+    } else if (cabeza.firstOrNull case final unico?) {
+      final numero = RegExp(r'^Res(oluci[oó]n)?\.? \S', caseSensitive: false).hasMatch(unico);
+      (acto, resolucion) = numero ? (null, unico) : (unico, null);
+    }
     texto = corte < 0 ? '' : texto.substring(corte + 3).replaceFirst(RegExp(r'\s*\(fojas [^)]*\)$'), '');
     // Quién del juzgado lo subió al sistema no dice nada del proceso.
     texto = texto.replaceFirst(RegExp(r'\b(INGRESADO|DESCARGADO) POR:.*$', caseSensitive: false), '').trim();
@@ -424,6 +556,7 @@ ActoLeido leerActo(Actuacion a) {
         ?.replaceFirst(RegExp(r'^Res(oluci[oó]n)?\.?\s*(N[°º.]*\s*)?', caseSensitive: false), '')
         .trim();
   }
+  if (documento != null) texto = documento;
   final normalActo = normalizar(acto ?? '');
   final cuerpo = normalizar(texto);
   final normal = [normalActo, cuerpo].where((s) => s.isNotEmpty).join('. ');
@@ -467,7 +600,15 @@ ActoLeido leerActo(Actuacion a) {
       origen: origen,
       manual: !cej,
       hechos: const {},
-      escritos: origen == OrigenActo.escrito ? _leerEscrito(cuerpo.isEmpty ? normal : cuerpo) : const {},
+      escritos: origen != OrigenActo.escrito
+          ? const {}
+          : switch (_leerEscrito(cuerpo.isEmpty ? normal : cuerpo)) {
+              final e when normalActo.startsWith('DEMANDA') => {
+                ...e.difference(const {ClaseEscrito.otro}),
+                ClaseEscrito.demanda,
+              },
+              final e => e,
+            },
       terminos: const [],
       resolucion: resolucion,
       autor: origen != OrigenActo.escrito
@@ -476,6 +617,10 @@ ActoLeido leerActo(Actuacion a) {
           ? Destino.contraria
           : _autor(cuerpo),
       propio: propio,
+      acto: normalActo,
+      archivo: a.documento,
+      ilegible: a.extracto == '',
+      tema: origen == OrigenActo.escrito ? temaDeEscrito(cuerpo.isEmpty ? normal : cuerpo) : null,
     );
   }
 
@@ -510,7 +655,7 @@ ActoLeido leerActo(Actuacion a) {
       )
       .replaceAll(
         RegExp(
-          r'\b(SOLICIT(A|AN|ANDO|O|ARON)|PID(E|EN|IENDO|IO)|PETICIONA)\b[^.;:]*?(?=[.;:]|$|\bTRASLADO\b|\bTENGASE\b|\bNO HA LUGAR\b|\bA CONOCIMIENTO\b|\bIMPROCEDENTE\b|\bINFUNDAD)',
+          r'(?<!(COMO|CONFORME)( LO)?( SE)? )\b(SOLICIT(A|AN|ANDO|O|ARON)|PID(E|EN|IENDO|IO)|PETICIONA)\b[^.;:]*?(?=[.;:]|$|\bTRASLADO\b|\bTENGASE\b|\bNO HA LUGAR\b|\bA CONOCIMIENTO\b|\bIMPROCEDENTE\b|\bINFUNDAD)',
         ),
         ' ',
       );
@@ -525,19 +670,20 @@ ActoLeido leerActo(Actuacion a) {
   final fallo = _leerFallo(principal);
   final terminos = leerTerminos(normal);
   final asunto = _leerAsunto(principal) ?? _leerAsunto(decide);
-  Set<Hecho> leer(String s, {String acto = '', required bool conPlazo}) => _leerHechos(
+  Set<Hecho> leer(String s, {String acto = '', required bool conPlazo, bool apercibido = false}) => _leerHechos(
     s,
     acto: acto,
     fallo: _leerFallo(s),
     citada: citaciones.isNotEmpty,
     hayPlazo: conPlazo,
-    apercibido: apercibimiento != null || normal.contains('APERCIBIMIENTO'),
+    apercibido: apercibido,
     asunto: _leerAsunto(s),
   );
   bool conPlazo(String s) => leerTerminos(s).any((t) => t.unidad != UnidadPlazo.meses);
   final hechos = leer(
     principal,
     acto: normalActo,
+    apercibido: apercibimiento != null || normal.contains('APERCIBIMIENTO'),
     conPlazo: accesorio.isEmpty ? terminos.any((t) => t.unidad != UnidadPlazo.meses) : conPlazo(principal),
   );
   if (principal != decide) {
@@ -546,6 +692,26 @@ ActoLeido leerActo(Actuacion a) {
       hechos.addAll(hechos.every(_menudo.contains) ? suyos : suyos.difference(_menudo));
     }
     if (hechos.length > 1) hechos.remove(Hecho.presente);
+  }
+  final interno = _interno.hasMatch(normalActo);
+  if (interno) {
+    hechos.retainAll(_deInternos);
+    if (hechos.isEmpty) hechos.add(Hecho.presente);
+  }
+
+  // Lo que no encaja en ninguna regla se nombra al menos por su tema. En una
+  // nota a mano solo sirve para el nombre: no se sabe quién la decide.
+  var tema = temaDe(decide) ?? temaDe(normal);
+  if (tema != null) {
+    final soloTramite = hechos.isEmpty || hechos.length == 1 && hechos.contains(Hecho.presente);
+    if (tema.dudoso) {
+      const pedidos = {Hecho.pedidoDenegado, Hecho.pedidoConcedido};
+      if (!hechos.every(pedidos.contains)) tema = null;
+    } else if (soloTramite && cej) {
+      hechos
+        ..clear()
+        ..add(tema.tramite || interno || normalActo.startsWith('DECRETO') ? Hecho.presente : Hecho.decision);
+    }
   }
 
   // La fecha de notificación: la registrada, o la que dice la nota.
@@ -593,6 +759,10 @@ ActoLeido leerActo(Actuacion a) {
         : _hay(decide, 'EFECTO SUSPENSIVO')
         ? true
         : null,
+    acto: normalActo,
+    tema: tema,
+    archivo: a.documento,
+    ilegible: a.extracto == '',
   );
 }
 
@@ -601,7 +771,7 @@ final _numeroResolucion = RegExp(
 );
 
 const _actora =
-    r'(DEMANDANTES?|ACTORA?|ACCIONANTES?|EJECUTANTES?|RECURRENTES?|DENUNCIANTES?|AGRAVIAD[AO]S?|SOLICITANTES?|TRABAJADORA?|PARTE CIVIL|ACTOR CIVIL|ALIMENTISTA|VICTIMA)';
+    r'(DEMANDANTES?|ACTORA?|ACCIONANTES?|EJECUTANTES?|DENUNCIANTES?|AGRAVIAD[AO]S?|SOLICITANTES?|TRABAJADORA?|PARTE CIVIL|ACTOR CIVIL|ALIMENTISTA|VICTIMA)';
 const _demandada =
     r'(DEMANDAD[AO]S?|EMPLAZAD[AO]S?|EJECUTAD[AO]S?|OBLIGAD[AO]S?|CODEMANDAD[AO]S?|DENUNCIAD[AO]S?|IMPUTAD[AO]S?|ACUSAD[AO]S?|INVESTIGAD[AO]S?|REQUERID[AO]S?|ENTIDAD|PROCURADUR\w+)';
 const _tercero =
@@ -613,9 +783,15 @@ Destino? _leerDestino(String s) {
   // Se mira junto al mandato, no en todo el texto: la sumilla nombra a menudo
   // a las dos partes.
   final m = RegExp(
-    r'(TRASLADO|REQUI\w+|REQUER\w+|REITER\w+|CUMPLA\w*|CONCED\w+|OTORG\w+|NOTIFIQUESE|CONOCIMIENTO|PRECIS\w+|SUBSAN\w+|PLAZO|ORDEN\w+|DISPON\w+|ABSUELVA|PRESENTE)\b[^.;]{0,110}',
+    r'(TRASLADO|REQUI\w+|REQUER\w+|REITER\w+|CUMPLA\w*|CONCED\w+|OTORG\w+|NOTIFIQUESE|CONOCIMIENTO|PRECIS\w+|SUBSAN\w+|PLAZO|ORDEN\w+|DISPON\w+|ABSUELVA|PRESENTE|PAGUE|ABONE|INDIQUE|ADJUNTE|ACREDITE|ACLARE|EXPRESE)\b[^.;]{0,110}',
   ).allMatches(s).map((m) => m[0]!).join(' | ');
   if (m.isEmpty) return null;
+  // «Cumpla la secretaría con notificar a las partes»: es cosa del juzgado.
+  if (RegExp(
+    r'^(REQUI\w+|REQUER\w+|REITER\w+|CUMPLA\w*)( NUEVAMENTE)? (AL?|LA|EL|LOS)( (LA|LOS|EL))?( SENORA?)? (SECRETARI\w+|ESPECIALISTA|ASISTENTE|PERIT\w+|MARTILLER\w+|CENTRAL|EQUIPO|NOTIFICADOR\w*|CURSOR\w*|SALA|JUZGADO|FISCALIA|COMISARIA)\b',
+  ).hasMatch(m)) {
+    return Destino.tercero;
+  }
   if (_hay(
     m,
     r'\b(LAS|AMBAS|A LAS) PARTES|SUJETOS PROCESALES|PARTES PROCESALES|PARTES APERSONADAS|DEMAS PARTES|ABOGADOS DE LAS PARTES',
@@ -628,7 +804,7 @@ Destino? _leerDestino(String s) {
   // «A LA PARTE …» señala al destinatario mejor que «DE LA PARTE …».
   // «Cumpla la demandada con reponer al trabajador»: manda el sujeto.
   final directo = RegExp(
-    '\\b(?:CUMPLA\\w*|REQUI\\w+|REQUER\\w+|REITER\\w+|TRASLADO|CONCED\\w+|OTORG\\w+|PLAZO|ABSUELVA|PRECISE|SUBSANE|(?:ORDEN|DISPON)\\w+ QUE)'
+    '\\b(?:CUMPLA\\w*|REQUI\\w+|REQUER\\w+|REITER\\w+|TRASLADO|CONCED\\w+|OTORG\\w+|PLAZO|ABSUELVA|PRECISE|SUBSANE|PAGUE|ABONE|INDIQUE|ADJUNTE|ACREDITE|ACLARE|EXPRESE|PRESENTE|(?:ORDEN|DISPON)\\w+ QUE)'
     '(?: (?:NUEVAMENTE|POR \\w+ VEZ|QUE|PARA QUE))? (?:AL|A LA|A LOS|A LAS|EL|LA|LOS|LAS) (?:PARTE )?(?:($_actora)|($_demandada))\\b',
   ).firstMatch(m);
   if (directo != null) return directo[1] != null ? Destino.actora : Destino.demandada;
@@ -695,6 +871,9 @@ Asunto? _leerAsunto(String s) {
 }
 
 Fallo? _leerFallo(String s) {
+  // El recurso de nulidad del proceso penal antiguo.
+  if (_hay(s, r'\bNO HA(BER|Y) NULIDAD EN')) return Fallo.confirma;
+  if (_hay(s, r'\bHA(BER|Y) NULIDAD EN')) return Fallo.revoca;
   if (_hay(s, r'\bCONFIRM(A|AN|AR|ARON|ANDO|ESE|ADA|O)\b')) {
     return _hay(s, r'\bREVOC(A|AN|AR|ARON|ANDO)\b|CONFIRM\w+ (EN PARTE|PARCIALMENTE)|\bMODIFIC\w+')
         ? Fallo.confirmaEnParte
@@ -707,7 +886,12 @@ Fallo? _leerFallo(String s) {
       )) {
     return Fallo.revoca;
   }
-  if (_hay(s, r'(NULA|INSUBSISTENTE|NULIDAD DE)( LA)? SENTENCIA|ANUL\w+[^.;]{0,20}SENTENCIA')) return Fallo.anula;
+  if (_hay(
+    s,
+    r'(NULA|INSUBSISTENTE|NULIDAD DE)( LA)? SENTENCIA|ANUL\w+[^.;]{0,20}SENTENCIA|DESAPR(UEB|OB)\w+[^.;]{0,25}(SENTENCIA|CONSULTA)',
+  )) {
+    return Fallo.anula;
+  }
   if (_hay(s, r'\bCONDEN(A|AN|AR|ANDO|ATORIA|O|ESE)\b(?! (EN |DE |AL PAGO DE )?(COSTAS|COSTOS))')) return Fallo.condena;
   if (_hay(
     s,
@@ -721,7 +905,9 @@ Fallo? _leerFallo(String s) {
   // Una sentencia resuelve varias cosas: manda lo que dice de la demanda, no
   // de la excepción o la reconvención.
   final fallos = RegExp(r'\b(INFUNDAD|FUNDAD|IMPROCEDENTE)\w*').allMatches(s).toList();
-  if (fallos.isEmpty) return _hay(s, r'DISUELTO EL VINCULO|DECLAR\w+( EL)? DIVORCIO') ? Fallo.fundada : null;
+  if (fallos.isEmpty) {
+    return _hay(s, r'DISUELTO EL VINCULO|DISOLUCION DEL VINCULO|DECLAR\w+( EL)? DIVORCIO') ? Fallo.fundada : null;
+  }
   Fallo de(RegExpMatch m) => switch (m[1]) {
     'FUNDAD' => Fallo.fundada,
     'INFUNDAD' => Fallo.infundada,
@@ -743,7 +929,7 @@ List<Citacion> _leerCitaciones(String s, String normal, List<FechaLeida> todas, 
   final base = DateTime(actoFecha.year, actoFecha.month, actoFecha.day);
   final acto = RegExp(
     r'AUDIENCIA|VISTA DE LA CAUSA|\bVISTA\b|JUICIO ORAL|JUZGAMIENTO|INFORME ORAL|DILIGENCIA|INSPECCION|REMATE|SUBASTA|CONVOCATORIA|LANZAMIENTO|'
-    r'DESCERRAJE|TOMA DE MUESTRA|DECLARACION|TESTIMONIAL|MANIFESTACION|ENTREVISTA|LECTURA|INVITACION|COMPARECENCIA|SESION|JUNTA|EVALUACION|VISITA|\bADN\b',
+    r'CITACION A JUICIO|DESCERRAJE|TOMA DE MUESTRA|DECLARACION|TESTIMONIAL|MANIFESTACION|ENTREVISTA|LECTURA|INVITACION|COMPARECENCIA|SESION|JUNTA|EVALUACION|VISITA|\bADN\b',
   );
   final convoca = RegExp(
     r'\b(RE)?PROGRAM\w*|\bCITA\b|\bCITAR\b|\bCITE\w*|\bCITANDO\b|\bCITAD[AO]S?\b|\bCITACION\w*|\bSENAL\w*|\bFIJ\w*|\bCONVOC\w*|\bCONVOQ\w*|\bINVIT\w*|'
@@ -771,6 +957,16 @@ List<Citacion> _leerCitaciones(String s, String normal, List<FechaLeida> todas, 
   final candidatas = posteriores.isNotEmpty
       ? posteriores
       : futuras.where((f) => hora != null && convoca.hasMatch(normal)).toList();
+  // «DECRETO: audiencia», sin más: cita, aunque no diga cuándo.
+  final escueta = RegExp(
+    r'^(AUTO|DECRETO|RESOLUCION|PROVIDENCIA)[^.]*\. ((SE )?((SENAL|FIJ|PROGRAM|REPROGRAM|CIT)\w* ?)?(A )?((LA |NUEVA )?FECHA( Y HORA)?|LAS PARTES|REPROGRAMACION)?( ?(DE |PARA )?(LA )?)?(AUDIENCIA|VISTA DE LA CAUSA)?|(AUDIENCIA|DILIGENCIA) (DE|PARA) [A-Z ]{3,60})\.?$',
+  );
+  if (candidatas.isEmpty &&
+      escueta.hasMatch(s) &&
+      _hay(s, 'AUDIENCIA|DILIGENCIA|FECHA|REPROGRAMACION|VISTA DE LA CAUSA|CIT(A|ESE|AR) A LAS PARTES')) {
+    final clase = ClaseAudiencia.values.where((c) => _hay(s, c.patron)).firstOrNull;
+    return [Citacion(clase ?? ClaseAudiencia.especial, reprogramada: reprogramada)];
+  }
   // «No ha lugar a fijar audiencia», «suspéndase la audiencia programada»,
   // «tercera convocatoria: remate desierto».
   // «Cítese a declarar al investigado para el 18/12 a las 10».
@@ -786,7 +982,10 @@ List<Citacion> _leerCitaciones(String s, String normal, List<FechaLeida> todas, 
       );
   if (niega || (candidatas.isEmpty && (!convoca.hasMatch(s) || realizada))) return const [];
   if (candidatas.isEmpty &&
-      !_hay(s, r'AUDIENCIA|VISTA DE LA CAUSA|JUICIO ORAL|REMATE|INFORME ORAL|LANZAMIENTO|TOMA DE MUESTRA|INSPECCION')) {
+      !_hay(
+        s,
+        r'AUDIENCIA|VISTA DE LA CAUSA|JUICIO ORAL|CITACION A JUICIO|REMATE|INFORME ORAL|LANZAMIENTO|TOMA DE MUESTRA|INSPECCION|\bADN\b',
+      )) {
     return const [];
   }
 
@@ -930,20 +1129,38 @@ Set<Hecho> _leerHechos(
       fallo == Fallo.revoca;
   final inadmisible = hay(r'INADMISIBLE|INADMISIBILIDAD');
   final rechaza = hay(
-    r'\bRECHAZ\w+|\bIMPROCEDEN\w+|\bNO (SE )?ADMIT\w+|POR NO (PRESENTAD|INTERPUEST|OFRECID|CONTESTAD)\w+|DENIEG\w+|DENEG\w+|DESESTIM\w+',
+    r'\bRECHA[ZC]\w+|\bIMPROCEDEN\w+|\bNO (SE )?ADMIT\w+|POR NO (PRESENTAD|INTERPUEST|OFRECID|CONTESTAD|DEDUCID|PROPUEST|FORMULAD|SUBSANAD)\w+|DENIEG\w+|DENEG\w+|DESESTIM\w+',
   );
 
   // Recursos.
   const recurso = r'(APELACION|CASACION|RECURSO|QUEJA|AGRAVIO CONSTITUCIONAL|MEDIO IMPUGNATORIO)';
   final sobreRecurso = RegExp(
-    '(INADMISIBLE|IMPROCEDEN\\w+|RECHAZ\\w+|DENIEG\\w+|DENEG\\w+|NO CONCED\\w+|INFUNDAD\\w+)[^.;]{0,45}$recurso',
+    '(INADMISIBLE|IMPROCEDEN\\w+|RECHA[ZC]\\w+|DENIEG\\w+|DENEG\\w+|NO CONCED\\w+|INFUNDAD\\w+)(?:(?! Y CONCED|, CONCED)[^.;]){0,45}$recurso|'
+    'CASACION\\W{1,3}(INADMISIBLE|IMPROCEDEN\\w+|RECHA[ZC]\\w+)|^(AUTO )?CALIFICATORIO[^.]*\\. (INADMISIBLE|IMPROCEDEN\\w+|RECHA[ZC]\\w+)',
   ).firstMatch(s);
-  final concede = RegExp(
-    '(CONCED\\w+|ADMIT\\w+|TENGASE POR INTERPUEST\\w+|SE CONCEDE)[^.;]{0,60}$recurso|$recurso[^.;]{0,40}\\bCONCED\\w+|CONCED\\w+[^.;]{0,20}EFECTO SUSPENSIVO',
-  ).firstMatch(s);
+  // La queja no la concede quien denegó el recurso: solo la tramita.
+  final soloQueja = hay('QUEJA') && !hay(r'CONCED\w+[^.;]{0,30}(APELACION|CASACION)');
+  final anulado = hay(
+    r'\bMAL CONCEDID|\bNUL(O|A|IDAD)\b[^.;]{0,45}(CONCESORIO|CONCESION|QUE CONCED)|(SIN EFECTO|INSUBSISTEN)\w*[^.;]{0,20}CONCES',
+  );
+  final concede = soloQueja || anulado
+      ? null
+      : RegExp(
+          '(CONCED\\w+|ADMIT\\w+|TENGASE POR INTERPUEST\\w+|SE CONCEDE)[^.;]{0,60}$recurso|$recurso[^.;]{0,30}CALIDAD DE DIFERID|$recurso[^.;]{0,40}\\bCONCED\\w+|CONCED\\w+[^.;]{0,20}EFECTO SUSPENSIVO|'
+          '(?<!IM)\\bPROCEDENTE\\b[^.;]{0,20}CASACION|\\bCONCESORIO\\b',
+        ).firstMatch(s);
   final previo = hay(r'POR INTERPUEST\w+') && !hay('CONCED') && hay(r'SUBSAN|PREVIAMENTE|CUMPLA');
-  if (hay(r'\b(IN)?FUNDAD\w+[^.;]{0,30}CASACION|\b(NO )?CASAR(ON)?\b')) {
+  if (hay(r'\b(IN)?FUNDAD\w+[^.;]{0,30}CASACION|\b(NO )?CASAR(ON)?\b') ||
+      acto.contains('CASACION') && hay(r'\b(IN)?FUNDAD[AO]\b') ||
+      hay(r'\bHA(BER|Y) NULIDAD EN')) {
     r.add(Hecho.casacionResuelta);
+  } else if (hay(
+    r'^(SENTENCIA|AUTO|RESOLUCION)( INTERLOCUTORIA)?\W{1,3}((SENTENCIA|AUTO|RESOLUCION)\W)?((DEL|EL) )?(TC|TRIBUNAL CONSTITUCIONAL)\b',
+  )) {
+    r.add(Hecho.supremo);
+  } else if (anulado) {
+    // La sala deja sin valor el concesorio: el recurso no llega a verse.
+    if (!acto.startsWith('AUTO DE VISTA')) r.add(Hecho.recursoDenegado);
   } else if (previo) {
     r.add(Hecho.escritoInadmisible);
   } else if (sobreRecurso != null && !sentencia) {
@@ -959,13 +1176,14 @@ Set<Hecho> _leerHechos(
           : Hecho.apelacionConcedida,
     );
   }
-  final recursoResuelto = r.isNotEmpty;
+  final recursoResuelto = r.isNotEmpty || anulado;
 
   // Sentencias.
-  if (r.contains(Hecho.casacionResuelta)) {
+  if (r.contains(Hecho.casacionResuelta) || r.contains(Hecho.supremo)) {
     // La Corte Suprema no dicta otra sentencia de vista: se lee aparte.
   } else if (hay(r'(APROB|APRUEB)\w+[^.;]{0,30}(SENTENCIA|RESOLUCION)? ?(CONSULTAD|ELEVADA EN CONSULTA|EN CONSULTA)')) {
-    r.add(Hecho.consultaAprobada);
+    // «Desaprueba la sentencia consultada» la deja sin valor.
+    r.add(hay(r'DESAPR(UEB|OB)') ? Hecho.sentenciaVista : Hecho.consultaAprobada);
   } else if (sentencia || (vista && fallo != null)) {
     if (vista) {
       r.add(
@@ -977,6 +1195,9 @@ Set<Hecho> _leerHechos(
       r.add(Hecho.sentencia);
     }
   }
+  if (r.isEmpty && (acto.startsWith('AUTO DE VISTA') || acto.startsWith('RESOLUCION DE VISTA'))) {
+    r.add(Hecho.autoVista);
+  }
   final conSentencia = r.contains(Hecho.sentencia) || r.contains(Hecho.sentenciaVista) || r.contains(Hecho.autoVista);
 
   // Demanda.
@@ -984,9 +1205,9 @@ Set<Hecho> _leerHechos(
     r'DESAFECTA\w*|MEDIDA CAUTELAR|SOLICITUD CAUTELAR|\bEMBARGO\b|SECUESTRO|MEDIDA (INNOVATIVA|DE NO INNOVAR|TEMPORAL)|ANOTACION DE (LA )?DEMANDA|ASIGNACION ANTICIPADA|INHIBICION|(REGIMEN|TENENCIA|VISITAS)[^.;]{0,15}PROVISIONAL',
   );
   final contestacion = RegExp(
-    r'\bA LA CONTESTACION[^.;:]{0,30}:[^;]{0,120}(SUBSAN|PREVIAMENTE)|(INADMISIBLE|RECHAZ\w+|IMPROCEDEN\w+|POR NO)[^.;]{0,30}CONTESTA',
+    r'\bA LA CONTESTACION[^.;:]{0,30}:[^;]{0,120}(SUBSAN|PREVIAMENTE)|(INADMISIBLE|RECHA[ZC]\w+|IMPROCEDEN\w+|POR NO)[^.;]{0,30}CONTESTA',
   ).hasMatch(s);
-  final reconviene = hay(r'(INADMISIBLE|RECHAZ\w+|IMPROCEDEN\w+)[^.;]{0,30}RECONVEN');
+  final reconviene = hay(r'(INADMISIBLE|RECHA[ZC]\w+|IMPROCEDEN\w+)[^.;]{0,30}RECONVEN');
   if ((inadmisible || hay(r'\bA LA CONTESTACION[^.;:]{0,30}:[^;]{0,120}(SUBSAN|PREVIAMENTE)')) && !recursoResuelto) {
     if (contestacion) {
       r.add(Hecho.contestacionInadmisible);
@@ -998,6 +1219,8 @@ Set<Hecho> _leerHechos(
           r'INADMISIBLE[^.;]{0,45}(ESCRITO|EXCEPCI|TACHA|OPOSICI|CONTRADICCI|SOLICITUD|PEDIDO|NULIDAD|OFRECIMIENTO|ABSOLUCION)',
         )) {
       r.add(Hecho.escritoInadmisible);
+    } else if (hay(r'INADMISIBLE[^.;]{0,25}(RECUSACI|ABSTENCI|INHIBI)')) {
+      r.add(Hecho.pedidoDenegado);
     } else {
       r.add(Hecho.demandaInadmisible);
     }
@@ -1008,8 +1231,11 @@ Set<Hecho> _leerHechos(
     } else if (cautelar) {
       r.add(Hecho.cautelarDenegada);
     } else if (hay(
-      r'(RECHAZ\w+|IMPROCEDEN\w+|NO (SE )?ADMIT\w+|POR NO PRESENTAD\w+)[^.;]{0,40}\bDEMANDA\b(?! RECONVENCIONAL)',
-    )) {
+              r'(RECHA[ZC]\w+|IMPROCEDEN\w+|NO (SE )?ADMIT\w+|POR NO (PRESENTAD|SUBSANAD)\w+)[^.;]{0,40}\b(DEMANDA|QUERELLA|TERCERIA)\b(?! RECONVENCIONAL)',
+            ) &&
+            // «Improcedente el extremo de la demanda sobre…»: lo demás sigue.
+            !hay(r'(RECHA[ZC]\w+|IMPROCEDEN\w+)[^.;]{0,15}\bEXTREMO') ||
+        hay(r'RECHA[ZC]\w+ Y ARCHIV')) {
       r.add(Hecho.demandaRechazada);
     } else if (hay(r'IMPROCEDEN\w+[^.;]{0,30}(EXCEPCI|DEFENSAS? PREVIA)')) {
       r.add(Hecho.excepcionInfundada);
@@ -1019,18 +1245,32 @@ Set<Hecho> _leerHechos(
   }
   if (!inadmisible && !rechaza && !recursoResuelto) {
     final admite = hay(r'\bADMIT(E|IR|ESE|IDA|IENDO|EN|IO|IENDOSE|ASE)\b|\bADMISORIO\b|\bADMISION\b|ADMITIENDO');
+    // «AUTO: admite a trámite» o «y admitirla»: la demanda se da por dicha.
+    final admiteSola =
+        RegExp(r'^AUTO[^.]*\. (RESUELVE:? )?(SE )?ADMI(TE|TIR|TASE|SION)( A TRAMITE)?( LA)?\.?$').hasMatch(s) ||
+        hay(
+          r'DEMANDA\b[^.;]{0,30}\bADMIT(IRLA|ASELA|ESELA|IENDOLA|ESE)\b|(DEMANDA|QUERELLA|TERCERIA)\b[^.;]{0,12}\bSE ADMIT',
+        );
     si(admite && hay(r'RECONVENCI'), Hecho.reconvencionAdmitida);
     si(
-      hay(r'\bADMISORIO\b|AUTO (DE )?ADMI') ||
+      admiteSola ||
+          // «Modificar el auto admisorio», «nulo el admisorio»: no admite nada nuevo.
+          hay(r'\bADMISORIO\b|AUTO (DE )?ADMI') &&
+              !hay(r'(MODIFI|CORR[EI][GJ]|INTEGR|ACLAR|\bNUL|CONTRA|SIN EFECTO)\w*[^.;]{0,30}ADMISORIO') ||
+          hay(r'EMPLA(C|Z)\w+ ([A-Z]+ ){0,2}DEMANDAD\w+[^.;]{0,70}(CONTEST|OPOSICION|COMPARE|APERSON)') ||
           hay(r'\bADMIT(E|IR|ESE|IDA|IENDO|EN|IO|ASE)\b[^.;]{0,60}\bDEMANDA\b') &&
               !hay(r'ADMIT\w+[^.;]{0,25}CONTESTACI') ||
           hay(r'(\bDEMANDA\b[^.;]{0,30}ADMITIDA|ADMISION (A TRAMITE )?DE LA DEMANDA)') ||
           hay(
-            r'\bADMIT(E|IR|ESE|IDA|IDO|EN|IO)\b( A TRAMITE)?,?( EL| LA)? (PROCESO|ACCION|PRETENSION|SOLICITUD DE (SUCESION|RECTIFICACION|ADOPCION|INVENTARIO|INSCRIPCION))',
+            r'\bADMIT(E|IR|ESE|IDA|IDO|EN|IO|ASE)\b( A TRAMITE)?,?( EL| LA| LAS)?( ACCION DE| PROCESO DE)? (PROCESO|ACCION|PRETENSION|HABEAS|AMPARO|TERCERIA|QUERELLA|DENUNCIA POR VIOLENCIA|EJECUCION DE|'
+            r'SOLICITUD DE (SUCESION|RECTIFICACION|ADOPCION|INVENTARIO|INSCRIPCION|INTERDICCION|DESIGNACION|APOYO|SEPARACION|DIVORCIO|AUTORIZACION|PRUEBA ANTICIPADA|CAMBIO|ADICION|COMPROBACION|DECLARACION|CONVOCATORIA|PATRIMONIO|OFRECIMIENTO|CURATELA|TUTELA|DESAPARICION|AUSENCIA|MUERTE))',
           ),
       Hecho.demandaAdmitida,
     );
-    si(admite && hay(r'(MEDIOS? PROBATORIOS?|PRUEBAS)') && !r.contains(Hecho.demandaAdmitida), Hecho.pruebasAdmitidas);
+    si(
+      admite && hay(r'(MEDIOS? PROBATORIOS?|MEDIOS? DE PRUEBA|PRUEBAS)') && !r.contains(Hecho.demandaAdmitida),
+      Hecho.pruebasAdmitidas,
+    );
   }
   si(
     (hay(r'TRASLADO[^.;]{0,30}\bDEMANDA\b') && asunto == Asunto.demanda && !hay('ABSUEL') ||
@@ -1075,7 +1315,9 @@ Set<Hecho> _leerHechos(
     if (!ampara &&
         !desestima &&
         !r.contains(Hecho.excepcionInfundada) &&
-        !hay(r'POR ABSUELT|ABSUELTO') &&
+        !hay(
+          r'POR ABSUELT|ABSUELTO|POR NO (DEDUC|PROPUEST|FORMULAD|PRESENTAD|INTERPUEST)|\bNO (HAY|EXISTEN|SE HAN) ',
+        ) &&
         // El admisorio que recuerda el plazo para proponerlas no dice que existan.
         !(r.contains(Hecho.demandaAdmitida) && !hay(r'(DEDUC|PROPUEST|FORMULAD|INTERPUEST|DEDUJ)\w*')) &&
         (asunto == Asunto.excepciones ||
@@ -1091,10 +1333,18 @@ Set<Hecho> _leerHechos(
     if (acto.startsWith('SENTENCIA')) r.removeAll(const {Hecho.excepcionInfundada, Hecho.excepcionesDeducidas});
   }
 
-  si(hay(r'REBELD') && !hay(r'(LEVANT|CES[AE]|SIN EFECTO|NO HA LUGAR|CONCLU)\w*[^.;]{0,30}REBELD'), Hecho.rebeldia);
-  si(hay(r'POR (SUBSANAD|CUMPLID|ABSUELT)[AO]S?|ABSUELTO EL TRASLADO|DAD[AO] POR CUMPLID'), Hecho.subsanado);
+  si(
+    hay(r'(?<!EN )REBELD') && !hay(r'(LEVANT|CES[AE]|SIN EFECTO|NO HA LUGAR|CONCLU)\w*[^.;]{0,30}REBELD'),
+    Hecho.rebeldia,
+  );
+  si(
+    hay(
+      r'POR (SUBSANAD|CUMPLID|ABSUELT)[AO]S?|ABSUELTO EL TRASLADO|DAD[AO] POR CUMPLID|(DECLAR|TIEN|TENG)\w* CUMPLID[AO]',
+    ),
+    Hecho.subsanado,
+  );
   final sanea = hay(
-    r'SANEAD[AO]( EL)?( PRESENTE)? PROCESO|(DECLAR\w+|AUTO( DE)?|EXPID\w+) SANEA|SANEAMIENTO PROCESAL|RELACION (JURIDICA )?(PROCESAL )?(JURIDICA )?VALIDA|PROCESO SANEADO|SE SANEO',
+    r'SANEAD[AO]( EL)?( PRESENTE)? PROCESO|(DECLAR\w+|AUTO( DE)?|EXPID\w+) SANEA|SANEAMIENTO PROCESAL|RELACION (JURIDICA )?(PROCESAL )?(JURIDICA )?VALIDA|PROCESO SANEADO|SE SANEO|^AUTO[^.]*\. SANEAMIENTO( DEL PROCESO)?\.?$',
   );
   si(sanea && !hay(r'AUDIENCIA DE SANEAMIENTO'), Hecho.saneado);
   final puntos = hay(r'PUNTOS? CONTROVERTIDOS?');
@@ -1110,13 +1360,13 @@ Set<Hecho> _leerHechos(
         ),
     Hecho.puntosFijados,
   );
-  si(hay(r'JUZGAMIENTO ANTICIPADO|PRESCIND\w+[^.;]{0,40}AUDIENCIA'), Hecho.juzgamientoAnticipado);
+  si(hay(r'JUZGAMIENTO ANTICIPADO|PURO DERECHO|PRESCIND\w+[^.;]{0,40}AUDIENCIA'), Hecho.juzgamientoAnticipado);
 
   // Audiencias.
   final frustrada = hay(
     r'(FRUSTRAD|SUSPEND|SIN EFECTO|CANCEL|INCONCURRENCIA)\w*[^.;]{0,45}(AUDIENCIA|VISTA|DILIGENCIA|REMATE)|'
     r'(AUDIENCIA|VISTA DE LA CAUSA|DILIGENCIA)[^.;]{0,45}(NO SE (REALIZO|LLEVO|PUDO)|FRUSTR|SUSPEND|SIN EFECTO|CANCEL|INCONCURRENCIA)|'
-    r'NO HABIENDOSE (REALIZAD|LLEVAD|INSTALAD)\w+',
+    r'NO HABIENDOSE (REALIZAD|LLEVAD|INSTALAD)\w+|\bNO SE (REALIZO|LLEVO A CABO|INSTALO)[^.;]{0,20}(AUDIENCIA|VISTA|DILIGENCIA)',
   );
   si(frustrada, Hecho.audienciaFrustrada);
   final remate = hay(r'\bREMATE\b|SUBASTA|PRIMERA CONVOCATORIA|SEGUNDA CONVOCATORIA|TERCERA CONVOCATORIA');
@@ -1132,10 +1382,13 @@ Set<Hecho> _leerHechos(
           r'\b(NO|SIN)( SE)?( HA| HUBO| PUDO| HABIENDOSE| HABERSE| HABER| HABIENDO)?( SIDO)? (REALIZA|LLEVA|REALIZO|LLEVO|INSTALA|INSTALO)',
         ) &&
         (hay(
-              r'(ACTA|SE (LLEVO A CABO|REALIZO)|REALIZAD[AO]|CONCLUID[AO]|CULMINAD[AO]|ASIST\w+ A)[^.;]{0,35}(AUDIENCIA|VISTA DE LA CAUSA|JUICIO)|'
+              r'(INSTALAD?A LA|ACTA|SE (LLEVO A CABO|REALIZO)|REALIZAD[AO]|CONCLUID[AO]|CULMINAD[AO]|ASIST\w+ A)[^.;]{0,35}(AUDIENCIA|VISTA DE LA CAUSA|JUICIO)|'
               r'(AUDIENCIA|VISTA DE LA CAUSA)[^.;]{0,40}(REALIZADA|SE REALIZO|SE LLEVO A CABO|CONCLUIDA|CULMINADA)',
             ) ||
-            (acto.startsWith('ACTA') || acto.startsWith('AUDIENCIA')) && !hay(r'SENTENCIA')),
+            (acto.startsWith('ACTA') || acto.startsWith('AUDIENCIA')) &&
+                !hay(
+                  r'SENTENCIA|INASISTENCIA|INCONCURRENCIA|CONTROL BIOMETRICO|\bENTREGA\b|LANZAMIENTO|DESALOJO|MINISTRACION|EMBARGO|INVENTARIO|NACIMIENTO|MATRIMONIO|DEFUNCION',
+                )),
     Hecho.audienciaRealizada,
   );
   si(asunto == Asunto.pericia, Hecho.pericia);
@@ -1143,7 +1396,7 @@ Set<Hecho> _leerHechos(
     !conSentencia &&
         hay(
           r'(PARA|EXPEDITO\w*|LISTO\w*)[^.;]{0,25}(SENTENCIAR|EMITIR SENTENCIA|EXPEDIR SENTENCIA|DICTAR SENTENCIA|SENTENCIA\b|RESOLVER|SER RESUELT|EMITIR (EL )?(AUTO|PRONUNCIAMIENTO))|'
-          r'(DEJ|PONG|INGRES|PAS)\w+[^.;]{0,30}DESPACHO|A DESPACHO|DEJ\w+ EN DESPACHO|AUTOS PARA',
+          r'(DEJ|PONG|INGRES|PAS)\w+[^.;]{0,30}DESPACHO|A DESPACHO|DEJ\w+ EN DESPACHO|AUTOS PARA|\bAL VOTO\b',
         ) &&
         !citada,
     Hecho.enDespacho,
@@ -1168,13 +1421,20 @@ Set<Hecho> _leerHechos(
       ..remove(Hecho.subsanado);
   }
   si(
-    hay(r'\bELEV\w+[^.;]{0,60}(SUPERIOR|SALA|AUTOS|ACTUADOS|EXPEDIENTE|CUADERNO|CORTE)') && !hay('CONSULTA'),
+    (hay(r'\bELEV\w+[^.;]{0,60}(SUPERIOR|SALA|AUTOS|ACTUADOS|EXPEDIENTE|CUADERNO|CORTE|TRIBUNAL)') ||
+            RegExp(r'\. (SE )?ELEV(ESE|ENSE|AR|A|ACION)\.?$').hasMatch(s)) &&
+        !hay('CONSULTA'),
     Hecho.elevado,
   );
   si(
     hay(
-      r'(DEVUEL\w+|DEVOLU\w+|BAJA\w*|POR RECIBID\w+|RETORN\w+)[^.;]{0,50}(SUPERIOR|SALA|AUTOS|INSTANCIA|CUADERNO|EXPEDIENTE)|CUMPLASE (LO )?(EJECUTORIADO|DISPUESTO POR|RESUELTO POR|ORDENADO POR (EL|LA))',
-    ),
+          r'(DEVUEL\w+|DEVOLU\w+|BAJA\w*|POR RECIBID\w+|RETORN\w+)[^.;]{0,50}(SUPERIOR|SALA|AUTOS|INSTANCIA|CUADERNO|EXPEDIENTE)|CUMPLASE (CON )?(LO )?(EJECUTORIADO|DISPUESTO POR|RESUELTO POR|ORDENADO POR (EL|LA))|DEVUEL\w+[^.;]{0,40}ORIGEN',
+        ) &&
+        // Lo que vuelve del archivo, de la entidad o lo que aún se espera no es
+        // el fallo del superior.
+        !hay(
+          r'ARCHIVO (CENTRAL|MODULAR|GENERAL)|EXPEDIENTE ADMINISTRATIVO|(HASTA|SOLICIT\w+|REQUI\w+|REITER\w+|PENDIENTE)[^.;]{0,40}DEVOLUCI|ANEXOS',
+        ),
     Hecho.bajada,
   );
 
@@ -1185,9 +1445,9 @@ Set<Hecho> _leerHechos(
         ..add(Hecho.cautelarDenegada)
         ..remove(Hecho.sentencia);
     } else if (hay(
-          r'\b(CONCED|DICT|OTORG|FUNDAD|FIJ|AMPLI|TRAB|TRAV|ADMIT|ORDEN|DISPON|DECRET|PROCEDENTE)\w*[^.;]{0,60}(MEDIDA CAUTELAR|SOLICITUD CAUTELAR|EMBARGO|SECUESTRO|INNOVA|TEMPORAL|ANOTACION DE|ASIGNACION ANTICIPADA|INHIBICION|PROVISIONAL)',
+          r'(^|\. )(AUTO[^.]{0,12}\. )?(RESUELVE:? )?(EMBARGO|SECUESTRO) EN FORMA DE|\b(CONCED|DICT|OTORG|FUNDAD|FIJ|AMPLI|TRAB|TRAV|ADMIT|ORDEN|DISPON|DECRET|RENOV|PROCEDENTE)\w*[^.;]{0,60}(MEDIDA CAUTELAR|SOLICITUD CAUTELAR|EMBARGO|SECUESTRO|INNOVA|TEMPORAL|ANOTACION DE|ASIGNACION ANTICIPADA|INHIBICION|PROVISIONAL)',
         ) &&
-        !hay(r'(LEVANT|OPOSICI|CADUC)\w*|VARIA\w*[^.;]{0,45}(MEDIDA|EMBARGO|SECUESTRO|CAUTELAR|FORMA)')) {
+        !hay(r'(LEVANT|OPOSICI|CADUC|CONVER)\w*|VARIA\w*[^.;]{0,45}(MEDIDA|EMBARGO|SECUESTRO|CAUTELAR|FORMA)')) {
       r.add(Hecho.cautelarConcedida);
       // El auto admisorio de alimentos puede fijar de paso la asignación
       // anticipada: la demanda sigue admitida y corre el plazo para contestar.
@@ -1205,7 +1465,7 @@ Set<Hecho> _leerHechos(
   }
   si(
     decide(
-          r'(DICT|OTORG|CONCED|DISPON|ORDEN|RATIFIC|PRORR|AMPLI|EMIT|FIJ|PROCEDENTE)\w*[^.;]{0,45}(MEDIDAS? DE PROTECCION|IMPEDIMENTO DE ACERCAMIENTO)|^(AUTO[^.;]{0,15}\. ?)?MEDIDAS DE PROTECCION',
+          r'(DICT|OTORG|CONCED|DISPON|ORDEN|RATIFIC|PRORR|AMPLI|EMIT|FIJ|PROCEDENTE)\w*[^.;]{0,45}(MEDIDAS? DE PROTECCION|IMPEDIMENTO DE ACERCAMIENTO)|PROHI\w+[^.;]{0,30}ACERCA|CESE DE LA VIOLENCIA|^(AUTO[^.;]{0,15}\. ?)?MEDIDAS DE PROTECCION',
         ) &&
         !hay(r'(NO HA LUGAR|IMPROCEDENTE|LEVANT)[^.;]{0,40}PROTECCION'),
     Hecho.medidasProteccion,
@@ -1224,7 +1484,7 @@ Set<Hecho> _leerHechos(
   if (cautelar || hay(r'MEDIDAS? DE PROTECCION')) {
     si(
       decide(
-            r'DESAFECTA|(LEVANT|VARI|CONVERT|CONVIERT|CADUC|SUSTITU|DEJ\w* SIN EFECTO|CANCEL)\w*[^.;]{0,45}(MEDIDA|EMBARGO|SECUESTRO)|(?<!IN)FUNDAD\w+[^.;]{0,20}OPOSICI',
+            r'DESAFECTA|(LEVANT|VARI|CONVER|CONVIERT|CADUC|SUSTITU|DEJ\w* SIN EFECTO|CANCEL)\w*[^.;]{0,45}(MEDIDA|EMBARGO|SECUESTRO)|(?<!IN)FUNDAD\w+[^.;]{0,20}OPOSICI',
           ) &&
           !hay(r'(IMPROCEDENTE|INFUNDAD|NO HA LUGAR|DENIEG|INADMISIBLE)') &&
           !r.contains(Hecho.cautelarConcedida) &&
@@ -1234,7 +1494,9 @@ Set<Hecho> _leerHechos(
   }
 
   // Ejecución.
-  final requiere = hay(r'REITER\w+[^.;]{0,40}CUMPLIMIENTO|\bREQUI\w+|\bREQUERIR\w*|\bCUMPLA[N]?\b|CUMPLASE CON');
+  final requiere = hay(
+    r'REITER\w+[^.;]{0,40}CUMPLIMIENTO|\bREQUI\w+|\bREQUERIR\w*|\bCUMPLA[N]?\b|CUMPLASE CON\b(?! LO (EJECUTORIADO|RESUELTO POR|DISPUESTO POR|ORDENADO POR))',
+  );
   si(
     hay(r'LIQUIDACI') &&
         !hay(r'(APRUEB|APROB|DESAPR)\w+[^.;]{0,30}LIQUIDACI') &&
@@ -1242,13 +1504,17 @@ Set<Hecho> _leerHechos(
     Hecho.liquidacion,
   );
   si(
-    hay(r'\b(APRUEB|APROB)\w+[^.;]{0,40}(LIQUIDACI|COSTAS|COSTOS|DEVENGAD|INTERESES)|LIQUIDACI[^.;]{0,25}\bAPROBAD'),
+    hay(
+          r'\b(APRUEB|APROB)\w+[^.;]{0,40}(LIQUIDACI|COSTAS|COSTOS|DEVENGAD|INTERESES|INFORME (PERICIAL|REVISORIO)|PERICIA)|LIQUIDACI[^.;]{0,25}\bAPROBAD|'
+          r'\b(FIJ|REGUL|DETERMIN)\w*[^.;]{0,20}\b(COSTAS|COSTOS)\b',
+        ) &&
+        !conSentencia,
     Hecho.liquidacionAprobada,
   );
   si(hay(r'DESAPR\w+[^.;]{0,40}LIQUIDACI'), Hecho.pedidoDenegado);
   si(
     hay(
-          r'\bENDOS\w+|(ENTREG|GIR)\w+[^.;]{0,30}(DEPOSITO|CERTIFICADO|CONSIGNA|CHEQUE)|(CONSIGNAD|DEPOSITAD)[AO][^.;]{0,30}|DEPOSITO JUDICIAL',
+          r'\bENDOS\w+|(ENTREG|GIR)\w+[^.;]{0,30}(DEPOSITO|CERTIFICADO|CONSIGNA|CHEQUE|ORDEN DE PAGO)|(CONSIGNAD|DEPOSITAD)[AO][^.;]{0,30}|DEPOSITO JUDICIAL',
         ) &&
         !requiere,
     Hecho.deposito,
@@ -1259,14 +1525,15 @@ Set<Hecho> _leerHechos(
             RegExp(
               r'(REQUI\w+|REQUERIR\w*|CUMPLA[N]?|CUMPLASE)[^.;]{0,90}\b(PAG(AR|UE|O|UEN)|ABON(AR|E|O)|DEPOSIT\w+|CANCEL(AR|E))\b[^.;]*',
             ).allMatches(s).any((m) => !RegExp(r'\b(TASAS?|ARANCEL\w*)\b').hasMatch(m[0]!)) ||
-        requiere && r.contains(Hecho.liquidacionAprobada),
+        requiere && r.contains(Hecho.liquidacionAprobada) ||
+        RegExp(r'^[A-Z ]+\. REQUERIMIENTO DE PAGO\b').hasMatch(s),
     Hecho.requerimientoPago,
   );
   si(asunto == Asunto.tasacion || hay(r'TASACION[^.;]{0,40}(CONOCIMIENTO|OBSERV)'), Hecho.tasacion);
   si(hay(r'ADJUDI(CA|CAR|CACION|CADO|CADA|CANDO|QUESE|CO)\b') && !desierto && !citada, Hecho.adjudicado);
   si(
     hay(
-      r'(LLEV\w+ ADELANTE|SEGUIR ADELANTE|PROSIG\w+)[^.;]{0,20}EJECUCION|(INFUNDAD|FUNDAD|IMPROCEDENTE|INADMISIBLE)\w*[^.;]{0,30}CONTRADICCI',
+      r'(LLEV\w+ ADELANTE|SEGUIR ADELANTE|PROSIG\w+)[^.;]{0,20}EJECUCION|(INFUNDAD|FUNDAD|IMPROCEDENTE|INADMISIBLE)\w*[^.;]{0,30}CONTRADICCI|^AUTO[^.]*\. AUTO FINAL|^AUTO FINAL|LLEV\w+ ADELANTE\b',
     ),
     Hecho.autoFinal,
   );
@@ -1295,13 +1562,15 @@ Set<Hecho> _leerHechos(
   );
   si(
     hay(
-      r'(APRUEB|APROB|HOMOLOG)\w+[^.;]{0,40}(CONCILIACI|ACUERDO|TRANSACCI)|CONCILIACION TOTAL|ACUERDO (CONCILIATORIO )?TOTAL|ARRIB\w+ A (UN )?(ACUERDO|CONCILIACION)|CON ACUERDO TOTAL',
-    ),
+          r'(APRUEB|APROB|HOMOLOG)\w+[^.;]{0,40}(CONCILIACI|ACUERDO|TRANSACCI)|CONCILIACION TOTAL|ACUERDO (CONCILIATORIO )?TOTAL|ARRIB\w+ A (UN )?(ACUERDO|CONCILIACION)|CON ACUERDO TOTAL|'
+          r'(CONCLU\w+)[^.;]{0,25}POR (CONCILIACION|TRANSACCION|ACUERDO)',
+        ) &&
+        !hay(r'\bNO (SE )?(ARRIB|LLEG)\w+|\b(NINGUN|SIN) ACUERDO|COLABORACION EFICAZ'),
     Hecho.conciliado,
   );
   si(
     hay(
-      r'(SIN|FALTA DE|NO (HUBO|SE LLEGO A|SE LLEGA A|LLEGARON A|LLEGAN A|ARRIBARON A|ARRIBAN A)( UN| NINGUN)?) ACUERDO|FRUSTR\w+[^.;]{0,20}CONCILIACI|ACTA[^.;]{0,40}INASISTENCIA',
+      r'(SIN|FALTA DE|NO (HUBO|SE LLEGO A|SE LLEGA A|LLEGARON A|LLEGAN A|ARRIBARON A|ARRIBAN A)( UN| NINGUN)?) ACUERDO|FRUSTR\w+[^.;]{0,20}CONCILIACI|ACTA[^;]{0,40}INASISTENCIA',
     ),
     Hecho.sinAcuerdo,
   );
@@ -1310,7 +1579,7 @@ Set<Hecho> _leerHechos(
     Hecho.desistimiento,
   );
   si(
-    hay(r'SUSPEND?\w*[^.;]{0,25}\b(PROCESO|TRAMITACION|PROCEDIMIENTO)\b|SUSPENSION DEL PROCESO') &&
+    hay(r'(SUSPEND?|INTERRU)\w*[^.;]{0,25}\b(PROCESO|TRAMITACION|PROCEDIMIENTO)\b|SUSPENSION DEL PROCESO') &&
         !hay('SIN SUSPENDER'),
     Hecho.suspendido,
   );
@@ -1331,7 +1600,7 @@ Set<Hecho> _leerHechos(
     if (!hay(r'\bADMITIR\b|\bADMITE\b')) r.remove(Hecho.demandaAdmitida);
   }
   si(
-    hay(r'\bINHIB(E|IR|ESE|IENDOSE|IRSE|ITORIA)\b|INCOMPETEN(TE|CIA)|DECLIN\w+[^.;]{0,20}COMPETENCIA') &&
+    hay(r'\bINHIB(E|IR|ESE|IENDOSE|IRSE|ITORIA)\b(?! DEL JUEZ)|INCOMPETEN(TE|CIA)|DECLIN\w+[^.;]{0,20}COMPETENCIA') &&
         !hay(r'EXCEPCI[^.;]{0,20}INCOMPETENCIA'),
     Hecho.incompetencia,
   );
@@ -1342,7 +1611,7 @@ Set<Hecho> _leerHechos(
     !hay(r'CARGO') &&
         hay(
           r'(DEVUEL|DEVOL)\w*[^.;]{0,30}(CEDULA|NOTIFICACI)|(CEDULA|NOTIFICACI)[^.;]{0,40}(DEVUELT|NO DILIGENCIAD|SIN DILIGENCIAR|NEGATIVA|INFRUCTUOSA)|'
-          r'NO (SE )?(PUDO|HA PODIDO|HA SIDO POSIBLE|FUE POSIBLE)[^.;]{0,20}NOTIFICA|DOMICILIO[^.;]{0,20}(NO UBICAD|INEXISTENTE|NO EXISTE|DESCONOCID|INCOMPLET)|(PRECIS|INDI|SENAL|PROPORCION)\w+[^.;]{0,30}(DOMICILIO|DIRECCION)( REAL)? (DEL|DE LA|DE LOS) (PARTE )?(DEMANDAD|EMPLAZAD|EJECUTAD|CODEMANDAD)',
+          r'NO (SE )?(PUDO|HA PODIDO|HA SIDO POSIBLE|FUE POSIBLE)[^.;]{0,20}NOTIFICA|DEMANDAD\w+[^.;]{0,20}\bNO (DOMICILIA|RESIDE|VIVE)\b|DOMICILIO[^.;]{0,20}(NO UBICAD|INEXISTENTE|NO EXISTE|DESCONOCID|INCOMPLET)|(PRECIS|INDI|SENAL|PROPORCION)\w+[^.;]{0,30}(DOMICILIO|DIRECCION)( REAL)? (DEL|DE LA|DE LOS) (PARTE )?(DEMANDAD|EMPLAZAD|EJECUTAD|CODEMANDAD)',
         ),
     Hecho.notificacionFallida,
   );
@@ -1357,7 +1626,7 @@ Set<Hecho> _leerHechos(
   );
   final archivaDenuncia =
       hay(
-        r'NO (PROCEDE|HA LUGAR|CORRESPONDE|HAY MERITO)( A)?( PARA)? FORMALIZ|NO FORMALIZ\w+|ARCHIV\w+[^.;]{0,35}(DENUNCIA|INVESTIGACI|CARPETA)|ARCHIVO (LIMINAR|PRELIMINAR)|RESERVA PROVISIONAL',
+        r'ABST\w+[^.;]{0,20}EJER\w+[^.;]{0,15}ACCION PENAL|NO (PROCEDE|HA LUGAR|CORRESPONDE|HAY MERITO)( A)?( PARA)? FORMALIZ|NO FORMALIZ\w+|ARCHIV\w+[^.;]{0,35}(DENUNCIA|INVESTIGACI|CARPETA)|ARCHIVO (LIMINAR|PRELIMINAR)|RESERVA PROVISIONAL',
       ) ||
       (acto.startsWith('DISPOSICION') && hay(r'ARCHIV(ESE|AR|O|AMIENTO)\b'));
   si(archivaDenuncia && !hay('SOBRESEI'), Hecho.noFormaliza);
@@ -1370,7 +1639,7 @@ Set<Hecho> _leerHechos(
   );
   si(
     hay(
-          r'(PRORR?OG|AMPLI|COMPLEJ)\w*[^.;]{0,50}INVESTIGACI|INVESTIGACI[^.;]{0,40}COMPLEJ|CASO COMPLEJO|PROCESO COMPLEJO',
+          r'(PRORR?OG|AMPLI|COMPLEJ)\w*[^.;]{0,50}(INVESTIGACI|INSTRUCCION)|INVESTIGACI[^.;]{0,40}COMPLEJ|CASO COMPLEJO|PROCESO COMPLEJO',
         ) &&
         !r.contains(Hecho.preliminares),
     Hecho.prorrogaInvestigacion,
@@ -1385,26 +1654,48 @@ Set<Hecho> _leerHechos(
     decide(
           r'(REQUERIMIENTO|FORMUL\w+|TRASLADO|NOTIFI\w+|SUBSAN\w+|PRESENT\w+)[^.;]{0,35}(ACUSACION|ACUSATORIO)|^ACUSACION',
         ) &&
+        !hay(r'NULIDAD[^.;]{0,60}ACUSA') &&
         !conSentencia &&
         !r.contains(Hecho.enjuiciamiento),
     Hecho.acusacion,
   );
   si(
-    decide(r'(AUTO DE|FUNDAD\w+|DECLAR\w+|DICT\w+)[^.;]{0,45}SOBRESEI|NO HABER MERITO[^.;]{0,20}JUICIO') &&
+    decide(r'(AUTO DE|FUNDAD\w+|DECLAR\w+|DICT\w+)[^.;]{0,45}SOBRESEI|NO HA(BER|Y) MERITO[^.;]{0,20}JUICIO') &&
         asunto != Asunto.sobreseimiento &&
         !hay(r'INFUNDAD\w+[^.;]{0,40}SOBRESEI'),
     Hecho.sobreseido,
   );
   si(
-    decide('SOBRESEI') && !r.contains(Hecho.sobreseido) && !hay(r'INFUNDAD\w+[^.;]{0,40}SOBRESEI'),
+    decide('SOBRESEI') &&
+        !r.contains(Hecho.sobreseido) &&
+        !hay(
+          r'(INFUNDAD|IMPROCEDENTE|NO HA LUGAR|ELEV|FISCAL SUPERIOR)\w*[^.;]{0,40}SOBRESEI|SOBRESEI[^.;]{0,40}FISCAL SUPERIOR',
+        ),
     Hecho.sobreseimientoPedido,
   );
   if (r.contains(Hecho.sobreseido)) r.remove(Hecho.sentencia);
-  si(hay(r'AUTO DE ENJUICIAMIENTO|DICT\w+[^.;]{0,20}ENJUICIAMIENTO'), Hecho.enjuiciamiento);
+  si(
+    hay(
+      r'AUTO (SUPERIOR )?DE ENJUICIAMIENTO|DICT\w+[^.;]{0,20}ENJUICIAMIENTO|(?<!NO )\bHA(BER|Y) MERITO[^.;]{0,20}JUICIO',
+    ),
+    Hecho.enjuiciamiento,
+  );
+  si(
+    hay(r'APERTURA DE INSTRUCCION|\bABR(IR|E|ASE|IERON) INSTRUCCION|AUTO APERTORIO|APERTORIO DE INSTRUCCION'),
+    Hecho.instruccion,
+  );
+  si(
+    decide(r'\bLIBERTAD\b[^.;]{0,30}(PROCESAD|IMPUTAD|SENTENCIAD|ACUSAD|INTERN)|INMEDIATA LIBERTAD|EXCARCELACI') &&
+            hay(r'DISPON|ORDEN|DECRET|INMEDIATA|CURS|OFICI') &&
+            !hay(r'PENA PRIVATIVA|(IMPROCEDENTE|INFUNDAD|NO HA LUGAR|DENIEG)') &&
+            !conSentencia ||
+        hay(r'(LEVANT|SIN EFECTO)\w*[^.;]{0,30}(CAPTURA|REQUISITORIA)'),
+    Hecho.libertad,
+  );
   si(decide(r'(DICT|IMPON|FIJ|DISPON|ORDEN|VARI)\w*[^.;]{0,20}COMPARECENCIA( CON| SIMPLE|$)'), Hecho.prisionDenegada);
   si(
     hay(r'(DISPON|DICT|ORDEN|DECLAR|FUNDAD|LIBR)\w*[^.;]{0,60}(DETENCION|CAPTURA|INTERNAMIENTO)') &&
-        !hay(r'(LEVANT|SIN EFECTO|INFUNDAD|IMPROCEDENTE|LIBERTAD)') &&
+        !hay(r'(LEVANT|SIN EFECTO|INFUNDAD|IMPROCEDENTE|LIBERTAD|VARIACION|VARIAR|\bCES(E|ACION)\b)') &&
         !hay('CONTUMA') &&
         !hay('PRISION PREVENTIVA'),
     Hecho.detencion,
@@ -1414,7 +1705,10 @@ Set<Hecho> _leerHechos(
     Hecho.contumacia,
   );
   si(
-    hay(r'REVOC\w+[^.;]{0,30}(SUSPENSION|CONDICIONALIDAD|PENA|COMPARECENCIA|SEMILIBERTAD|BENEFICIO)') && !conSentencia,
+    hay(r'REVOC\w+[^.;]{0,30}(SUSPENSION|CONDICIONALIDAD|PENA|COMPARECENCIA|SEMILIBERTAD|BENEFICIO)') &&
+        !hay(r'(INFUNDAD|IMPROCEDENTE|NO HA LUGAR|DENIEG)') &&
+        !hay('PRISION PREVENTIVA') &&
+        !conSentencia,
     Hecho.penaRevocada,
   );
   if (hay(r'(VALIDEZ|SANEA)\w*[^.;]{0,30}ACUSACION')) {
@@ -1428,11 +1722,16 @@ Set<Hecho> _leerHechos(
       ..add(Hecho.acusacionDevuelta);
   }
   if (decide('PRISION PREVENTIVA')) {
-    if (decide(r'\bCES(E|ACION|AR|E DE)\b[^.;]{0,30}PRISION') &&
+    if (decide(r'\b(CES(E|ACION|AR)|REVISION|REVOCA\w*|VARIA\w*|SUSTITU\w*)\b[^.;]{0,30}PRISION') &&
         decide(r'INFUNDAD|IMPROCEDENTE|RECHAZ|DENIEG|DENEG|NO HA LUGAR')) {
       r.add(Hecho.ceseDenegado);
     } else if (decide(
-      r'(INFUNDAD|IMPROCEDENTE|RECHAZ|DENIEG)\w*[^.;]{0,60}PRISION PREVENTIVA|CES\w+[^.;]{0,20}PRISION|COMPARECENCIA',
+          r'(VARI|REVOC)\w*[^.;]{0,40}COMPARECENCIA[^.;]{0,30}\b(POR|DICT|IMPON|ORDEN)\w*[^.;]{0,25}PRISION',
+        ) &&
+        !decide(r'INFUNDAD|IMPROCEDENTE|DENIEG|NO HA LUGAR')) {
+      r.add(Hecho.prisionPreventiva);
+    } else if (decide(
+      r'(INFUNDAD|IMPROCEDENTE|RECHAZ|DENIEG)\w*[^.;]{0,60}PRISION PREVENTIVA|CES\w+[^.;]{0,20}PRISION|COMPARECENCIA|(REVOC|VARI|SUSTITU)\w* ((DE|EL|LA|DEL|MANDATO|MEDIDA) )*PRISION PREVENTIVA',
     )) {
       r.add(Hecho.prisionDenegada);
     } else if (decide(r'(FUNDAD|DICT|IMPON|IMPUS|ORDEN|PROLONG|DECLAR)\w*[^.;]{0,60}PRISION PREVENTIVA')) {
@@ -1466,16 +1765,18 @@ Set<Hecho> _leerHechos(
 
   si(
     hay(
-          r'ARCHIV(ESE|AR|ANDOSE|AMIENTO|ADO|O DEFINITIVO|O PROVISIONAL)\b|(ORDEN|DISPON|DISPUS)\w* (EL|SU) ARCHIVO|CONCLUID[AO]( EL)?( PRESENTE)? PROCESO|CONCLUSION DEL PROCESO',
+          r'ARCHIV(ESE|AR|ANDOSE|AMIENTO|ADO|O DEFINITIVO|O PROVISIONAL|A)\b|(ORDEN|DISPON|DISPUS)\w* (EL|SU) ARCHIVO|CONCLUID[AO]( EL| LA)?( PRESENTE)? (PROCESO|EJECUCION|CAUSA)|CONCLUSION (ANTICIPADA )?DEL PROCESO|CANCELADA LA (OBLIGACION|DEUDA)|'
+          r'DECLAR\w+[^.;]{0,20}(CONCLUSION|CONCLUID[AO])[^.;]{0,20}(INASISTENCIA|INCONCURRENCIA)|SUSTRACCION DE (LA )?MATERIA|^(AUTO|DECRETO)[^.]*\. (EL )?ARCHIVO( DEL PROCESO| DEFINITIVO)?\.?$',
         ) &&
         !r.contains(Hecho.noFormaliza) &&
-        !hay(r'(DESARCHIV|RECHAZ)\w+'),
+        !hay(r'(DESARCHIV|RECHA[ZC])\w+') &&
+        !r.contains(Hecho.demandaRechazada),
     Hecho.archivo,
   );
 
   si(
     hay(
-          r'LITISCONSO|INTERVENCION (COADYUV|LITIS|EXCLUY)|TERCERO (COADYUV|LEGITIM)|SUCESION PROCESAL|SUCESORES? PROCESAL|CURADOR PROCESAL|DENUNCIA CIVIL|EXTROM',
+          r'LITISCONSO|INTERVENCION (COADYUV|LITIS|EXCLUY)|TERCERO (COADYUV|LEGITIM)|SUCESION PROCESAL|SUCESORES? PROCESAL|SUCESION (DEL|DE LA) (PARTE )?(DEMANDAD|DEMANDANTE|EJECUTAD)|CESION DE (DERECHOS|CREDITO)|CESIONARI|SUBROGACION DEL ACREEDOR|CURADOR PROCESAL|DENUNCIA CIVIL|EXTROM',
         ) &&
         !rechaza &&
         !inadmisible,
@@ -1484,7 +1785,7 @@ Set<Hecho> _leerHechos(
   // Emplazar a quien se incorpora no reabre el plazo de quien ya era parte.
   if (r.contains(Hecho.parteNueva)) r.remove(Hecho.demandaAdmitida);
   si(
-    decide(r'ALEGATO') &&
+    decide(r'ALEGATO|DE MANIFIESTO') &&
         !hay(r'(TENGASE|PRESENTAD|AGREG)\w*[^.;]{0,30}ALEGATO') &&
         (hayPlazo || decide(r'(CONCED|PRESENT|FORMUL)\w*[^.;]{0,40}ALEGATO')),
     Hecho.alegatos,
@@ -1495,7 +1796,7 @@ Set<Hecho> _leerHechos(
   );
   si(
     hay(
-          r'\b(CORRIJ\w+|CORREG\w+|CORRECCION|RECTIFIQ\w+|ACLAR(AR|ESE|A|ACION)|INTEGR(AR|ESE|ACION))\b[^.;]{0,40}(SENTENCIA|RESOLUCION|AUTO|ERROR|DECRETO)',
+          r'SUBSANAR DE OFICIO|REGULARIZ(AR|ESE) (EL|LA) (PROCEDIMIENTO|PROCESO|TRAMITE)|\b(MODIFI(C|Q)\w+|PRECISAR|CORRIJ\w+|CORREG\w+|CORRECCION|RECTIFIQ\w+|ACLAR(AR|ESE|A|ACION)|INTEGR(AR|ESE|ACION))\b[^.;]{0,40}(SENTENCIA|RESOLUCION|AUTO|ERROR|DECRETO)',
         ) &&
         !rechaza &&
         !hayPlazo,
@@ -1522,7 +1823,10 @@ Set<Hecho> _leerHechos(
   // «Contestada la demanda; de las excepciones, traslado» ya está dicho.
   // «A conocimiento de las partes», sin plazo ni asunto que contestar, no
   // exige respuesta.
-  final soloConocimiento = !hay('TRASLADO') && !hayPlazo && asunto == Asunto.otro;
+  final soloConocimiento =
+      !hay('TRASLADO') &&
+      !hayPlazo &&
+      (asunto == Asunto.otro || hay('CONOCIMIENTO (DEL?|AL?)( LA)?( SENORA?)? $_tercero'));
   si(
     confiere && !r.any(conTrasladoPropio.contains) && !r.contains(Hecho.excepcionesDeducidas),
     soloConocimiento ? Hecho.conocimiento : Hecho.traslado,
@@ -1530,15 +1834,20 @@ Set<Hecho> _leerHechos(
   final mandato =
       requiere ||
       hay(
-        r'\b(PRECIS[EA]N?|ACLAR[EA]N?|ADJUNT[EA]N?|PRESENTEN?|ACREDIT[EA]N?|REINTEGR[EA]|INTEGR[EA]|SUBSAN(E|EN|AR|ACION)|EXHIBA|INFORMEN?|REMITA)\b|(CONCED|OTORG)\w+[^.;]{0,30}PLAZO',
+        r'\b(PRECIS[EA]N?|ACLAR[EA]N?|ADJUNT[EA]N?|EXPRES[EA]N?|(?<!(TENGASE|TENER|TIENE|TENGA|TENIENDO|TENIENDOSE) )PRESENTEN?(?! (RESOLUCION|PROCESO|AUTO|SENTENCIA|CAUSA|DECRETO|MES|ANO|EXPEDIENTE))|ACREDIT[EA]N?|REINTEGR[EA]|INTEGR[EA]|SUBSAN(E|EN|AR|ACION)|EXHIBA|INFORMEN?|REMITA)\b|(CONCED|OTORG)\w+[^.;]{0,30}PLAZO',
       );
   // Un imperativo al empezar la frase manda aunque no traiga plazo.
   final ordena = hay(
-    r'(^|[.;:] |PREVIAMENTE,? |ANTES DE PROVEER,? )(PREVIAMENTE,? )?(PRECISE|ACLARE|ADJUNTE|ACREDITE|SUBSANE|LEGALICE|REGULARICE|INDIQUE|CUMPLA|REINTEGRE|EXHIBA|DEVUELVA)\b',
+    r'(^|[.;:] |PREVIAMENTE,? |ANTES DE PROVEER,? )(PREVIAMENTE,? )?(PRECISE|ACLARE|ADJUNTE|ACREDITE|SUBSANE|LEGALICE|REGULARICE|INDIQUE|CUMPLA|REINTEGRE|EXHIBA|DEVUELVA|EXPRESE|FUNDAMENTE|PAGUE|ABONE|RECOJA|RATIFIQUESE|'
+    r'PRESENTE (EL|LA|LOS|LAS|NUEV\w+|COPIA\w*|SU|ARANCEL\w*|TASA\w*|CEDULA\w*|DOCUMENT\w+)|SENALE (EL|LA|SU|NUEV\w+|DOMICILIO|CASILLA|BIEN\w*))\b|'
+    r'^(AUTO|DECRETO)[^.]*\. REQUERIMIENTO\.?$',
   );
   final amplia =
       hay(r'(PRORR?OG|AMPLI)\w*[^.;]{0,25}PLAZO|PLAZO (ADICIONAL|AMPLIATORIO|EXCEPCIONAL)') &&
-      !r.contains(Hecho.prorrogaInvestigacion);
+      // El plazo del fiscal, del juez instructor o del perito no es de las partes.
+      !r.contains(Hecho.prorrogaInvestigacion) &&
+      !r.contains(Hecho.preliminares) &&
+      !hay(r'PLAZO[^.;]{0,50}(INSTRUCCION|DILIGENCIAS PRELIMINARES|INVESTIGACI|PERICIAL|PERIT)');
   si(amplia, Hecho.plazoAmpliado);
   const explicados = {
     Hecho.demandaInadmisible,
@@ -1584,13 +1893,17 @@ Set<Hecho> _leerHechos(
   );
   si(r.isEmpty && fallo == Fallo.infundada, Hecho.pedidoDenegado);
   si(
-    r.isEmpty && (fallo == Fallo.fundada || hay(r'\bHA LUGAR\b|ACCED\w+|CONCED\w+|AUTORIC\w+')),
+    r.isEmpty &&
+        (fallo == Fallo.fundada ||
+            hay(
+              r'\bHA LUGAR\b|ACCED\w+|CONCED\w+|\bAUTORICESE|\bAUTORIZA\b|\bAUTORIZAR(ON)?\b|(?<!IM)\bPROCEDENTE\b|(COMO|CONFORME)( LO)?( SE)? (SOLICITA|PIDE)\b',
+            )),
     Hecho.pedidoConcedido,
   );
   si(
     r.isEmpty &&
         hay(
-          r'RESOLUCION( DE)? (\w+ )?(DIRECTORAL|GERENCIAL|SUBGERENCIAL|JEFATURAL|ADMINISTRATIVA|MINISTERIAL|VICEMINISTERIAL|RECTORAL|ALCALDIA|INTENDENCIA|SANCION|MULTA|DETERMINACION|GERENCIA|SUBGERENCIA)|ACTO ADMINISTRATIVO|PAPELETA|ORDEN DE PAGO',
+          r'RESOLUCION( DE)? (\w+ )?(DIRECTORAL|GERENCIAL|SUBGERENCIAL|JEFATURAL|ADMINISTRATIVA|MINISTERIAL|VICEMINISTERIAL|RECTORAL|ALCALDIA|INTENDENCIA|SANCION|MULTA|DETERMINACION|GERENCIA|SUBGERENCIA)|ACTO ADMINISTRATIVO|PAPELETA(?! DE LIBERTAD)|ORDEN DE PAGO(?! ELECTRONIC)',
         ),
     Hecho.actoAdministrativo,
   );
@@ -1598,7 +1911,8 @@ Set<Hecho> _leerHechos(
     r.isEmpty &&
         hay(
           r'PRESENTE|ANTECEDENTES|AGREG\w+|A LOS AUTOS|APERSONAD|VARIAD[AO]|DOMICILIO|COPIAS|ESTESE|OFICI\w+|CURSESE|NOTIFIQUESE|\bRAZON\b|CONSTANCIA|'
-          r'EXPIDA\w*|INFORME|TENGASE|TENER POR|TIENE POR|HACE SABER|SE INFORMA|DESARCHIV\w+|DERIV\w+|PRACTI\w+|PRESCIND\w+|JUSTIFICAD|ACUMUL|CURSE\w+|INSCRI\w+|RECIBID|EXHORTO|CARGO|NOTIFICACI|CERTIFIC|DESGLOSE|LECTURA DE EXPEDIENTE|REMIT\w+|FORMESE|CUADERNO|A SUS|DECRETO DE',
+          r'EXPIDA\w*|INFORME|TENGASE|TENER POR|TIENE POR|HACE SABER|SE INFORMA|DESARCHIV\w+|DERIV\w+|PRACTI\w+|PRESCIND\w+|JUSTIFICAD|ACUMUL|CURSE\w+|INSCRI\w+|RECIBID|EXHORTO|CARGO|NOTIFICACI|CERTIFIC|DESGLOSE|LECTURA DEL? EXPEDIENTE|\bDESE\b|RECABE|REMIT\w+|REMISION|FORMESE|CUADERNO|A SUS|DECRETO DE|HAG\w+ SABER|PROVEASE|DESE CUENTA|FACCION\w+|SOLICITESE|RECABESE|PIDASE|'
+          r'PROS[IE]G\w+|CONTINUESE|SUBROG\w+|APERSONAMIENTO|DEVUELVA(N)?SE|POR (DEVUELT|PRESENTAD|OFRECID|RECIBID)[AO]S?',
         ),
     Hecho.presente,
   );
@@ -1613,7 +1927,9 @@ Set<ClaseEscrito> _leerEscrito(String s) {
 
   si(r'\bSUBSAN', ClaseEscrito.subsanacion);
   si(r'CONTEST\w+[^.;]{0,20}\bDEMANDA\b|CONTESTACION|\bCONTESTA\b|CONTESTAMOS|CONTESTE\b', ClaseEscrito.contestacion);
-  si(r'EXCEPCI|DEFENSAS? PREVIA', ClaseEscrito.excepciones);
+  if (!RegExp(r'(ABSUELV|ABSOLV|ABSOLUCI)\w*[^.;]{0,40}(EXCEPCI|DEFENSAS? PREVIA)').hasMatch(s)) {
+    si(r'EXCEPCI|DEFENSAS? PREVIA', ClaseEscrito.excepciones);
+  }
   si(r'RECONV', ClaseEscrito.reconvencion);
   si(r'CONTRADIC|CONTRADICE', ClaseEscrito.contradiccion);
   si(r'ABSUELV|ABSOLV|ABSOLUCION|ABSUELT', ClaseEscrito.absolucion);
@@ -1622,13 +1938,15 @@ Set<ClaseEscrito> _leerEscrito(String s) {
   si(r'PUNTOS? CONTROVERTIDO', ClaseEscrito.puntos);
   si(r'ALEGATO', ClaseEscrito.alegatos);
   si(r'INFORME ORAL|USO DE LA PALABRA', ClaseEscrito.informeOral);
-  si(r'\bAPEL(A|O|ACION|AMOS|E|ADA|ADO)\b', ClaseEscrito.apelacion);
+  si(r'\bAPEL(A|O|ACION|AMOS|E|ADA|ADO)\b|EXPRES\w+ (DE )?AGRAVIOS', ClaseEscrito.apelacion);
   si(r'CASACION', ClaseEscrito.casacion);
   si(r'AGRAVIO CONSTITUCIONAL', ClaseEscrito.agravio);
   si(r'\bQUEJA', ClaseEscrito.queja);
   si(r'REPOSICION', ClaseEscrito.reposicion);
   si(r'NULIDAD', ClaseEscrito.nulidad);
-  si(r'(MEDIDA|SOLICITUD) CAUTELAR|\bEMBARGO', ClaseEscrito.cautelar);
+  if (!RegExp(r'(LEVANT|VARIA|CANCEL|SUSTITU|DESAFECT|OPOSICI)\w*[^.;]{0,30}(CAUTELAR|EMBARGO|MEDIDA)').hasMatch(s)) {
+    si(r'(MEDIDA|SOLICITUD) CAUTELAR|\bEMBARGO', ClaseEscrito.cautelar);
+  }
   si(r'OBSERV', ClaseEscrito.observacion);
   if (!r.contains(ClaseEscrito.observacion)) si(r'LIQUIDACI', ClaseEscrito.liquidacion);
   si(
@@ -1642,7 +1960,9 @@ Set<ClaseEscrito> _leerEscrito(String s) {
     ClaseEscrito.impulso,
   );
   si(r'\bCUMPL(E|O|IMOS|IMIENTO|I|ASE)\b', ClaseEscrito.cumple);
-  si(r'\b(DEPOSITO|CONSIGN\w+|VOUCHER|CONSTANCIA DE PAGO|ACREDITA PAGO|PAGO EFECTUADO)', ClaseEscrito.pago);
+  if (!RegExp('ENDOS|ENTREGA|COBRO').hasMatch(s)) {
+    si(r'\b(DEPOSITO|CONSIGN\w+|VOUCHER|CONSTANCIA DE PAGO|ACREDITA PAGO|PAGO EFECTUADO)', ClaseEscrito.pago);
+  }
   si(r'REPROGRAM|SUSPENSION DE (LA )?AUDIENCIA|JUSTIFIC\w+ INASISTENCIA', ClaseEscrito.reprogramacion);
   si(r'DESIST', ClaseEscrito.desistimiento);
   si(r'ACTOR CIVIL', ClaseEscrito.actorCivil);
@@ -1651,7 +1971,10 @@ Set<ClaseEscrito> _leerEscrito(String s) {
   si(r'RECLAMACION', ClaseEscrito.reclamacion);
   si(r'APERSON|DELEG|SENALA DOMICILIO|DOMICILIO PROCESAL|CASILLA', ClaseEscrito.apersonamiento);
   si(r'COPIAS', ClaseEscrito.copias);
-  si(r'MEDIOS? PROBATORIO|PRUEBAS?\b|OFREC|BOLETAS|ANEXO|DOCUMENTOS', ClaseEscrito.pruebas);
+  si(
+    r'MEDIOS? PROBATORIO|PRUEBAS?\b|OFREC(?!\w* (LA |UNA )?(CONTRA)?CAU)|BOLETAS|ANEXO|DOCUMENTOS',
+    ClaseEscrito.pruebas,
+  );
   si(r'\bDENUNCIA\b', ClaseEscrito.denuncia);
   // «Demanda», cuando es la demanda misma y no algo sobre ella.
   if (r.every(

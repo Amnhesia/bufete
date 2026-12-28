@@ -30,11 +30,12 @@ Analisis analizar(
 
 /// Lecturas ya hechas: la misma sumilla se vuelve a pedir cada vez que cambia
 /// algo en el expediente.
-final _leidos = <(String, DateTime, String, String, DateTime?, bool), ActoLeido>{};
+final _leidos = <Record, ActoLeido>{};
 
 ActoLeido _leer(Actuacion a) {
   if (_leidos.length > 3000) _leidos.clear();
-  return _leidos.putIfAbsent((a.id, a.fecha, a.texto, a.origen, a.notificado, a.casilla), () => leerActo(a));
+  final clave = (a.id, a.fecha, a.texto, a.origen, a.notificado, a.casilla, a.documento, a.extracto);
+  return _leidos.putIfAbsent(clave, () => leerActo(a));
 }
 
 /// Cierran cualquier deber anterior: el proceso acabó o volvió atrás.
@@ -122,6 +123,7 @@ class _Motor {
         LecturaActo(
           acto: a,
           titular: titularDe(a),
+          repetida: _repetidas.contains(a.id),
           explicacion: _repetidas.contains(a.id)
               ? 'Anota la notificación de un actuado que ya está en el historial.'
               : explicar(a, via, posicion, proveido: i < ultimaDelOrgano),
@@ -187,6 +189,7 @@ class _Motor {
             ? numero == leerNumero(c.resolucion)
             : c.hechos.intersection(n.hechos).difference(const {
                 Hecho.presente,
+                Hecho.decision,
                 Hecho.traslado,
                 Hecho.requerimiento,
               }).isNotEmpty;
@@ -494,6 +497,8 @@ class _Motor {
   );
 
   void _reglas(int i, ActoLeido a) {
+    // Lo que resuelve la sala ya no se apela.
+    if (a.tiene(Hecho.autoVista)) return;
     for (final (k, c) in a.citaciones.indexed) {
       _citar(a, c, k);
     }
@@ -1060,7 +1065,10 @@ class _Motor {
     if (RegExp(r'INFUNDAD\w+[^.;]{0,45}(APELACION|CASACION|RECURSO|QUEJA|AGRAVIO|REPOSICION)').hasMatch(a.normal)) {
       return;
     }
-    if (RegExp(r'\b(QUEJA|REPOSICION|RECONSIDERACION)\b').hasMatch(a.normal)) return;
+    if (RegExp(r'\b(QUEJA|REPOSICION|RECONSIDERACION|CONCESORIO|CONCESION|QUE CONCED\w+|MAL CONCEDIDO)\b')
+        .hasMatch(a.normal)) {
+      return;
+    }
     // La Corte Suprema o el Tribunal Constitucional ya lo calificaron.
     if (etapa == Etapa.casacion || RegExp('CALIFICATORI|SUPREM').hasMatch(a.normal)) return;
     const recursos = {ClaseEscrito.apelacion, ClaseEscrito.casacion, ClaseEscrito.agravio};
@@ -1330,6 +1338,10 @@ class _Motor {
             : a.destino ??
                   (RegExp('APELANTE|IMPUGNANTE').hasMatch(a.normal)
                       ? _ultimoAutor(i, const {ClaseEscrito.apelacion})
+                      // «El recurrente» es quien presentó lo que se provee, no
+                      // siempre la demandante.
+                      : a.normal.contains('RECURRENTE')
+                      ? _ultimoAutor(i)
                       : null),
         'Cumplir lo que ordena ${a.nombre}',
         notas: [if (a.apercibimiento != null) 'Apercibimiento: ${enOracion(a.apercibimiento!)}.'],
@@ -1579,7 +1591,7 @@ class _Motor {
         Destino.demandada,
         'Asistir al cliente: hay una orden de detención',
         tarea: true,
-        hechos: const {..._fin, Hecho.prisionPreventiva, Hecho.prisionDenegada, Hecho.sentencia}, //
+        hechos: const {..._fin, Hecho.prisionPreventiva, Hecho.prisionDenegada, Hecho.sentencia, Hecho.libertad}, //
       );
     }
     if (a.tiene(Hecho.penaRevocada)) {
@@ -1594,7 +1606,7 @@ class _Motor {
         tarea: true,
         base: 'art. 79 NCPP',
         plantilla: 'Escrito libre',
-        hechos: const {..._fin, Hecho.sentencia, Hecho.audienciaRealizada}, //
+        hechos: const {..._fin, Hecho.sentencia, Hecho.audienciaRealizada, Hecho.libertad}, //
       );
     }
     if (a.tiene(Hecho.actorCivil)) {
@@ -1687,6 +1699,7 @@ class _Motor {
             Hecho.archivo,
             Hecho.audienciaCitada,
             Hecho.presente,
+            Hecho.decision,
             Hecho.pedidoConcedido,
             Hecho.elevado,
           }) &&
@@ -1851,11 +1864,11 @@ class _Motor {
     if (a.tiene(Hecho.sentenciaVista)) nueva ??= a.fallo == Fallo.anula ? Etapa.decisoria : Etapa.sentenciaVista;
     si(const {Hecho.casacionConcedida, Hecho.agravioConcedido}, Etapa.casacion);
     if (a.tiene(Hecho.casacionResuelta)) {
-      final firme = RegExp(r'\bINFUNDAD|NO CASAR').hasMatch(a.normal);
+      final firme = RegExp(r'\bINFUNDAD|NO CASAR|NO HA(BER|Y) NULIDAD').hasMatch(a.normal);
       if (!firme) favorecido = null;
       nueva ??= firme ? Etapa.ejecucion : Etapa.casacion;
     }
-    si(const {Hecho.consultaAprobada}, Etapa.ejecucion);
+    si(const {Hecho.consultaAprobada, Hecho.supremo}, Etapa.ejecucion);
     if (a.tiene(Hecho.recursoDenegado) &&
         (etapa == Etapa.casacion || etapa == Etapa.sentenciaVista && a.normal.contains('CASACION'))) {
       nueva ??= Etapa.ejecucion;
@@ -1904,6 +1917,7 @@ class _Motor {
           Hecho.ceseDenegado,
           Hecho.actorCivil,
           Hecho.prorrogaInvestigacion,
+          Hecho.instruccion,
         }, Etapa.investigacion);
         si(const {Hecho.preliminares}, Etapa.preliminares);
       } else if (via.administrativa || via == Via.conciliacion || via == Via.notarial) {

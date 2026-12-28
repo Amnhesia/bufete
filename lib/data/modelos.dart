@@ -467,6 +467,7 @@ class Actuacion {
     this.notificado,
     this.casilla = false,
     this.documento,
+    this.extracto,
   });
 
   final String id;
@@ -494,6 +495,10 @@ class Actuacion {
   /// Nulo si el CEJ no ofrece archivo, o no se sabe.
   final ArchivoEnCej? documento;
 
+  /// Lo que resuelve, sacado de su archivo. Vacío si el archivo no tiene texto
+  /// que leer; nulo si aún no se ha mirado.
+  final String? extracto;
+
   bool get delCej => origen == 'cej';
 
   bool get faltaArchivo => documento == ArchivoEnCej.pendiente || documento == ArchivoEnCej.fallido;
@@ -510,6 +515,7 @@ class Actuacion {
         notificado: _fechaOpt(m['notificado']),
         casilla: m['casilla'] as bool? ?? false,
         documento: ArchivoEnCej.desde(m['documento'] as String?),
+        extracto: m['extracto'] as String?,
       );
 
   Map<String, dynamic> toMap() => {
@@ -524,12 +530,14 @@ class Actuacion {
         'notificado': notificado?.toIso8601String().substring(0, 10),
         'casilla': casilla,
         'documento': documento?.name,
+        'extracto': extracto,
       };
 
-  Actuacion copyWith({bool? visibleCliente, ArchivoEnCej? documento}) => Actuacion.fromMap({
+  Actuacion copyWith({bool? visibleCliente, ArchivoEnCej? documento, String? extracto}) => Actuacion.fromMap({
         ...toMap(),
         'visible_cliente': visibleCliente ?? this.visibleCliente,
         'documento': (documento ?? this.documento)?.name,
+        'extracto': extracto ?? this.extracto,
       });
 
   /// Con la fecha de notificación confirmada, o sin ella si [dia] es nulo.

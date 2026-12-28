@@ -17,6 +17,18 @@ class Novedades {
 
   /// El cambio se guardó, pero la agenda no se pudo tocar.
   final String? error;
+
+  /// Con lo que trajo otro cambio posterior en el mismo expediente.
+  Novedades mas(Novedades n) => Novedades(
+    analisis: n.analisis ?? analisis,
+    nuevos: {...nuevos, ...n.nuevos},
+    agenda: PlanAgenda(
+      marcar: [...agenda.marcar, ...n.agenda.marcar],
+      mover: [...agenda.mover, ...n.agenda.mover],
+      sinParte: n.agenda.sinParte,
+    ),
+    error: n.error ?? error,
+  );
 }
 
 CalendarioProcesal calendarioDe(Ajustes a) =>
@@ -24,7 +36,8 @@ CalendarioProcesal calendarioDe(Ajustes a) =>
 
 /// Hace [cambio] en el expediente [id] y pone la agenda al día con lo que
 /// traiga: los plazos y audiencias de los actuados nuevos, y las fechas que se
-/// aclaran.
+/// aclaran. Los [releidos] ya estaban, pero ahora se sabe qué dicen: cuentan
+/// como nuevos para la agenda.
 ///
 /// Los errores de [cambio] se propagan. Uno al leer o escribir la agenda no
 /// deshace lo guardado: queda en [Novedades.error].
@@ -34,6 +47,7 @@ Future<Novedades> conAgenda(
   Future<void> Function() cambio, {
   String? autorId,
   DateTime? ahora,
+  Set<String> releidos = const {},
 }) async {
   final hoy = ahora ?? DateTime.now();
   Future<(Expediente?, List<Actuacion>)> leer() async {
@@ -57,7 +71,7 @@ Future<Novedades> conAgenda(
     final plan = planear(
       antes: analizar(previo, actosPrevios, calendario: calendario, hoy: hoy),
       ahora: lectura,
-      nuevos: nuevos,
+      nuevos: {...nuevos, ...releidos},
       expedienteId: id,
       plazos: [
         for (final p in plazos)

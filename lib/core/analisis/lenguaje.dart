@@ -86,6 +86,15 @@ const _abreviaturas = {
   r'\bAUD\.?(?= (DE|UNICA|VIRTUAL))': 'AUDIENCIA',
   r'\bTRANSLADO\b': 'TRASLADO',
   r'\bAUDENCIA\b': 'AUDIENCIA',
+  r'(?<=(ADMIT\w{0,4}|INADMISIBLE|CONTESTADA)( A TRAMITE)?( LA)? )DEMANADA\b': 'DEMANDA',
+  r'\bPTE\b\.?(?=$|[ ,;])': 'PRESENTE',
+  r'\bTGS?E?\b\.?(?= (PRESENTE|POR))': 'TENGASE',
+  r'\bRESOL\b\.?': 'RESOLUCION',
+  r'\bNOTIF\b\.?': 'NOTIFICACION',
+  r'\bEXPTE?\b\.?': 'EXPEDIENTE',
+  r'\bSENT\b\.': 'SENTENCIA',
+  r'\bAPERC\b\.?': 'APERCIBIMIENTO',
+  r'\bCERTIF\b\.?': 'CERTIFICADO',
   r'\bCONSED': 'CONCED',
   r'\bEXCEPSION': 'EXCEPCION',
   r'\bAPELASION\b': 'APELACION',
@@ -116,7 +125,52 @@ String normalizar(String texto) {
   for (final (de, a) in _expansiones) {
     s = s.replaceAll(de, a);
   }
-  return s;
+  return s.replaceAllMapped(_palabraLarga, (m) => _corregida(m[0]!));
+}
+
+/// Las palabras de las que depende la lectura. Una con una errata («AUDEINCIA»,
+/// «TRMITE», «SENTECNIA») se lee como la que quiso ser.
+const _claves = [
+  'DEMANDA', 'DEMANDADA', 'DEMANDADO', 'DEMANDANTE', 'TRASLADO', 'TRAMITE', 'SENTENCIA', 'RESOLUCION', 'APELACION', //
+  'AUDIENCIA', 'CONCILIACION', 'CONTESTACION', 'CONTESTADA', 'NOTIFICACION', 'LIQUIDACION', 'EXCEPCION', 'EXCEPCIONES',
+  'CONTROVERTIDOS', 'SANEAMIENTO', 'INADMISIBLE', 'IMPROCEDENTE', 'INFUNDADA', 'INFUNDADO', 'APERCIBIMIENTO',
+  'JUZGAMIENTO', 'CONSENTIDA', 'EJECUTORIADA', 'CAUTELAR', 'TENGASE', 'CORRASE', 'PRESENTE', 'REQUIERASE',
+  'ADMITASE', 'CONCEDASE', 'ARCHIVESE', 'REPROGRAMAR', 'REBELDIA', 'ABSUELTO', 'EJECUCION', 'EMBARGO', 'DESISTIMIENTO',
+  'INVESTIGACION', 'ACUSACION', 'SOBRESEIMIENTO', 'FORMALIZACION', 'PREVENTIVA', 'PROTECCION', 'RECONVENCION',
+  'CONTRADICCION', 'CASACION', 'MANDATO', 'EJECUTIVO', 'ALIMENTOS', 'HABILES',
+];
+final _palabraLarga = RegExp(r'\b[A-Z]{6,16}\b');
+final _corregidas = <String, String>{for (final p in _claves) p: p};
+
+String _corregida(String palabra) => _corregidas[palabra] ??= _parecida(palabra) ?? palabra;
+
+/// La única palabra clave a una errata de distancia. Empieza y termina igual:
+/// si cambia el final suele ser otra palabra («traslada», «demandas»).
+String? _parecida(String p) {
+  if (RegExp(r'(ANDO|IENDO)$').hasMatch(p)) return null;
+  String? hallada;
+  for (final c in _claves) {
+    if (c[0] != p[0] || c[c.length - 1] != p[p.length - 1] || !_aUnaErrata(p, c)) continue;
+    if (hallada != null) return null;
+    hallada = c;
+  }
+  return hallada;
+}
+
+/// Falta una letra, sobra una, o hay dos cambiadas de sitio. Una letra por otra
+/// no cuenta: «casación» y «tasación» son cosas distintas.
+bool _aUnaErrata(String a, String b) {
+  var i = 0;
+  while (i < a.length && i < b.length && a[i] == b[i]) {
+    i++;
+  }
+  String resto(String s, int desde) => desde >= s.length ? '' : s.substring(desde);
+  return switch (a.length - b.length) {
+    1 => resto(a, i + 1) == resto(b, i),
+    -1 => resto(a, i) == resto(b, i + 1),
+    0 => i + 1 < a.length && a[i] == b[i + 1] && a[i + 1] == b[i] && resto(a, i + 2) == resto(b, i + 2),
+    _ => false,
+  };
 }
 
 const _cardinales = {

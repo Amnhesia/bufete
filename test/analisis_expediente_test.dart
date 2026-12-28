@@ -561,7 +561,8 @@ void main() {
     test('lo que no se reconoce se dice, y no abre plazos inventados', () {
       final a = leer('Civil', 'Abreviado', _actora, ['2026-11-10 | DECRETO | XYZ QWERTY 123']);
       expect(a.ultimo!.reconocido, isFalse);
-      expect(a.ultimo!.titular, 'Sin reconocer');
+      expect(a.ultimo!.titular, 'Decreto');
+      expect(a.ultimo!.explicacion, contains('No encaja en ninguna regla'));
       expect(propios(a), isEmpty);
     });
 
