@@ -38,20 +38,22 @@ Future<void> descargarComplemento(BuildContext context) => intentar(context, () 
 String get _base => PuenteCej.carpetaBase;
 
 /// Explica cómo instalar el complemento. Devuelve true cuando ya está puesto.
-/// Con [expediente] ofrece también seguir sin él.
-Future<bool> instalarComplemento(BuildContext context, {Expediente? expediente}) async =>
-    await showDialog<bool>(context: context, builder: (_) => _Instalar(expediente)) ?? false;
+/// Con [expediente] ofrece también seguir sin él. [minima] es la versión que
+/// necesita lo que se iba a hacer.
+Future<bool> instalarComplemento(BuildContext context, {Expediente? expediente, String minima = versionMinima}) async =>
+    await showDialog<bool>(context: context, builder: (_) => _Instalar(expediente, minima)) ?? false;
 
 class _Instalar extends ConsumerWidget {
-  const _Instalar(this.expediente);
+  const _Instalar(this.expediente, this.minima);
 
   final Expediente? expediente;
+  final String minima;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = Tonos.of(context);
     final version = ref.watch(complementoCejProvider);
-    final anticuado = version != null && complementoAnticuado(version);
+    final anticuado = version != null && complementoAnticuado(version, minima);
     final listo = version != null && !anticuado;
     final telefono = MediaQuery.sizeOf(context).width < 700;
     final e = expediente;
@@ -89,11 +91,14 @@ class _Instalar extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'Una página web no puede escribir en otra ni leerla, así que para poner los datos en el CEJ hace '
-                      'falta un complemento del navegador. '
-                      'Se instala una sola vez en cada navegador. Abre el CEJ al costado con los datos puestos y, cuando escribes '
-                      'el captcha, pasa los movimientos al expediente.',
+                    Text(
+                      anticuado && minima == versionAgregar
+                          ? 'Agregar expedientes desde el CEJ necesita la versión $versionAgregar del complemento, y en este '
+                                'navegador está la $version. Lo que ya usas sigue funcionando igual con las dos.'
+                          : 'Una página web no puede escribir en otra ni leerla, así que para poner los datos en el CEJ hace '
+                                'falta un complemento del navegador. Se instala una sola vez en cada navegador. Abre el CEJ al '
+                                'costado con los datos puestos y, cuando escribes el captcha, pasa los movimientos al '
+                                'expediente.',
                     ),
                     const SizedBox(height: 16),
                     if (telefono)

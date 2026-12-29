@@ -10,6 +10,7 @@ import '../../data/providers.dart';
 import '../../data/seguimiento_cej.dart';
 import '../../widgets/comunes.dart';
 import '../calendario/plazo_form.dart';
+import '../cej/actualizar_cej.dart';
 import '../clientes/cliente_form.dart';
 import '../expedientes/expediente_form.dart';
 import 'buscador.dart';
@@ -318,6 +319,11 @@ class _BarraSuperior extends ConsumerWidget {
               leadingIcon: const Icon(Icons.folder_outlined, size: 18),
               onPressed: () => editarExpediente(context, ref),
               child: const Text('Expediente'),
+            ),
+            MenuItemButton(
+              leadingIcon: const Icon(Icons.gavel_outlined, size: 18),
+              onPressed: () => agregarDesdeCej(context, ref),
+              child: const Text('Expediente desde el CEJ'),
             ),
             MenuItemButton(
               leadingIcon: const Icon(Icons.event_outlined, size: 18),

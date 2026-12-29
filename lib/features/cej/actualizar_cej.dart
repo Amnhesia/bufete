@@ -1,10 +1,12 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/cej.dart';
 import '../../core/complemento.dart';
 import '../../core/formato.dart';
+import '../../core/identidad_cej.dart';
 import '../../core/subida.dart';
 import '../../core/tema.dart';
 import '../../data/actualizador_cej.dart';
@@ -16,6 +18,7 @@ import '../../widgets/comunes.dart';
 import '../expedientes/analisis_panel.dart';
 import '../expedientes/archivos_actuado.dart';
 import '../expedientes/cej_panel.dart';
+import 'alta_cej.dart';
 import 'complemento.dart';
 import 'identidad_cej.dart';
 
@@ -42,6 +45,36 @@ Future<void> actualizarDesdeCej(
   if (otraVez != null && context.mounted) await actualizarDesdeCej(context, ref, [otraVez]);
 }
 
+/// Abre el CEJ en blanco para que la persona busque un expediente, y lo guarda
+/// con todos sus datos. En el teléfono, sin complemento, solo lo abre.
+Future<void> agregarDesdeCej(BuildContext context, WidgetRef ref) async {
+  final version = ref.read(complementoCejProvider);
+  if (version == null && MediaQuery.sizeOf(context).width < 700) return abrirCejAlCostado(urlCej);
+  if (version == null || complementoAnticuado(version, versionAgregar)) {
+    final listo = await instalarComplemento(context, minima: versionAgregar);
+    if (!listo || !context.mounted) return;
+  }
+  final r = await showDialog<Object>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => const _Actualizar.agregar(),
+  );
+  if (!context.mounted) return;
+  switch (r) {
+    case _Otro():
+      await agregarDesdeCej(context, ref);
+    case final String id:
+      context.go('/expedientes/$id');
+    case final Expediente e:
+      await actualizarDesdeCej(context, ref, [e]);
+  }
+}
+
+/// La persona quiere agregar otro expediente.
+class _Otro {
+  const _Otro();
+}
+
 /// Abre el CEJ con los datos de [e] ya puestos y lo deja abierto. En el
 /// teléfono no hay complementos: se abre sin más.
 Future<void> abrirEnCej(BuildContext context, WidgetRef ref, Expediente e) async {
@@ -61,8 +94,11 @@ const _claveDocumentos = 'bufete.cej.documentos';
 const _claveSinArchivos = 'bufete.cej.sinarchivos';
 
 class _Actualizar extends ConsumerStatefulWidget {
-  const _Actualizar(this.lista, this.dejarAbierta);
+  const _Actualizar(this.lista, this.dejarAbierta) : agrega = false;
+  const _Actualizar.agregar() : lista = const [], dejarAbierta = false, agrega = true;
 
+  /// Vacía al agregar uno nuevo.
+  final bool agrega;
   final List<Expediente> lista;
   final bool dejarAbierta;
 
@@ -81,20 +117,36 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
     _abierto?.dispose();
     _abierto = null;
     final contenedor = ProviderScope.containerOf(context, listen: false);
-    _a = ActualizadorCej(
-      canal: PuenteCej.instancia,
-      repo: ref.read(repoProvider),
-      cola: widget.lista,
-      parteDe: _parte,
-      autorId: ref.read(usuarioProvider)?.id,
-      identidad: () => contenedor.read(identidadCejProvider),
-      conDocumentos: ref.read(prefsProvider).getBool(_claveDocumentos) ?? true,
-      dejarAbierta: widget.dejarAbierta,
-      alGuardar: (e) => refrescarCej(contenedor, e.id),
-      // En «Abrir el CEJ» se pregunta siempre: la ventana queda para eso.
-      sinArchivos: (e) => !widget.dejarAbierta && _sinArchivos.contains(e.id),
-      alConfirmarSinArchivos: (e) => _prefs.setStringList(_claveSinArchivos, [..._sinArchivos, e.id]),
-    )..iniciar();
+    final autorId = ref.read(usuarioProvider)?.id;
+    final conDocumentos = _prefs.getBool(_claveDocumentos) ?? true;
+    IdentidadCej? identidad() => contenedor.read(identidadCejProvider);
+    void alGuardar(Expediente e) => refrescarCej(contenedor, e.id);
+    void sinArchivos(Expediente e) => _prefs.setStringList(_claveSinArchivos, [..._sinArchivos, e.id]);
+    _a = widget.agrega
+        ? ActualizadorCej.agregar(
+            canal: PuenteCej.instancia,
+            repo: ref.read(repoProvider),
+            autorId: autorId,
+            identidad: identidad,
+            conDocumentos: conDocumentos,
+            alGuardar: alGuardar,
+            alConfirmarSinArchivos: sinArchivos,
+          )
+        : ActualizadorCej(
+            canal: PuenteCej.instancia,
+            repo: ref.read(repoProvider),
+            cola: widget.lista,
+            parteDe: _parte,
+            autorId: autorId,
+            identidad: identidad,
+            conDocumentos: conDocumentos,
+            dejarAbierta: widget.dejarAbierta,
+            alGuardar: alGuardar,
+            // En «Abrir el CEJ» se pregunta siempre: la ventana queda para eso.
+            sinArchivos: (e) => !widget.dejarAbierta && _sinArchivos.contains(e.id),
+            alConfirmarSinArchivos: sinArchivos,
+          );
+    _a.iniciar();
   }
 
   @override
@@ -116,6 +168,10 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
       builder: (context, _) {
         final terminado = _a.fase == FaseCej.terminado;
         final varios = widget.lista.length > 1;
+        // Mientras se guarda, el formulario sigue ahí por si algo falla.
+        final alta = _a.ficha != null && _a.cola.isEmpty && const {FaseCej.nuevo, FaseCej.guardando}.contains(_a.fase)
+            ? GlobalObjectKey<AltaCejState>(_a.ficha!)
+            : null;
         return PopScope(
           canPop: terminado,
           child: Dialog(
@@ -139,6 +195,8 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
                           child: Text(
                             terminado
                                 ? 'Resultado del CEJ'
+                                : widget.agrega
+                                ? 'Agregar desde el CEJ'
                                 : widget.dejarAbierta
                                 ? 'Abrir el CEJ'
                                 : 'Actualizar desde el CEJ',
@@ -153,7 +211,11 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
                   Flexible(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(24),
-                      child: terminado ? _Resultado(_a, total: widget.lista.length) : _enCurso(context),
+                      child: terminado
+                          ? _Resultado(_a, total: _a.cola.length)
+                          : alta != null
+                          ? AltaCej(_a, key: alta)
+                          : _enCurso(context),
                     ),
                   ),
                   const Divider(),
@@ -162,7 +224,31 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: terminado
-                          ? [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar'))]
+                          ? [
+                              if (widget.agrega && _a.resultados.isNotEmpty) ...[
+                                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar')),
+                                const SizedBox(width: 8),
+                                OutlinedButton(
+                                  onPressed: () => Navigator.pop(context, const _Otro()),
+                                  child: const Text('Agregar otro'),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton(
+                                  onPressed: () => Navigator.pop(context, _a.resultados.first.expediente.id),
+                                  child: const Text('Ver el expediente'),
+                                ),
+                              ] else
+                                FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar')),
+                            ]
+                          : alta != null
+                          ? [
+                              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+                              const SizedBox(width: 8),
+                              FilledButton(
+                                onPressed: _a.fase == FaseCej.nuevo ? () => alta.currentState?.guardar() : null,
+                                child: Text(_a.fase == FaseCej.nuevo ? 'Guardar expediente' : 'Guardando…'),
+                              ),
+                            ]
                           : _a.fase == FaseCej.documentos
                           // Los movimientos ya están guardados: no hay nada que cancelar.
                           ? [OutlinedButton(onPressed: _a.saltar, child: const Text('Dejar los que faltan'))]
@@ -192,14 +278,18 @@ class _ActualizarState extends ConsumerState<_Actualizar> {
 
   Widget _enCurso(BuildContext context) {
     final t = Tonos.of(context);
-    final e = _a.actual;
-    final parte = _parte(e);
+    final e = _a.cola.isEmpty ? null : _a.actual;
+    final parte = e == null ? '' : _parte(e);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('${e.referencia} · ${e.titulo}', style: const TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 2),
-        Text([e.autos!, if (parte.isNotEmpty) 'parte: $parte'].join('  ·  '), style: TextStyle(color: t.tenue)),
+        if (e == null)
+          const Text('Busca el expediente en la ventana del CEJ, como siempre. Al abrir su detalle se guarda con todo.')
+        else ...[
+          Text('${e.referencia} · ${e.titulo}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text([e.autos!, if (parte.isNotEmpty) 'parte: $parte'].join('  ·  '), style: TextStyle(color: t.tenue)),
+        ],
         const SizedBox(height: 18),
         _Estado(_a),
         const SizedBox(height: 14),
@@ -250,6 +340,12 @@ class _Estado extends StatelessWidget {
     final t = Tonos.of(context);
     final (IconData? icono, String titulo, String? texto) = switch (a.fase) {
       FaseCej.abriendo => (null, 'Abriendo el CEJ…', a.detalle),
+      FaseCej.captcha when a.cola.isEmpty => (
+        Icons.search,
+        'Busca el expediente en el CEJ',
+        'Pon su número, o los filtros, la parte y el código de la imagen, y pulsa «Consultar». Los datos de tu documento '
+            'se ponen solos cuando los pida.',
+      ),
       FaseCej.captcha => (
         Icons.keyboard_outlined,
         'Escribe el código de la imagen',
@@ -287,6 +383,11 @@ class _Estado extends StatelessWidget {
         'Revisa en su ventana la casilla «Parte»: los dos apellidos o la razón social de cualquiera de las partes. '
             'La que funcione queda guardada para la próxima vez.',
       ),
+      FaseCej.elegir when a.cola.isEmpty => (
+        Icons.list_alt,
+        'Elige el expediente en la lista',
+        'Abre en la ventana del CEJ el que quieras agregar.',
+      ),
       FaseCej.elegir => (
         Icons.list_alt,
         a.detalle == null ? 'Elige el expediente en la lista' : 'Ese no es el expediente',
@@ -298,6 +399,7 @@ class _Estado extends StatelessWidget {
         'Suele pasar con una VPN activa o después de muchas consultas seguidas. Espera unos minutos y reintenta.',
       ),
       FaseCej.leyendo => (null, 'Leyendo el expediente…', null),
+      FaseCej.nuevo => (Icons.person_search_outlined, '¿Quién es tu cliente?', a.detalle),
       FaseCej.guardando => (null, 'Guardando los movimientos…', null),
       FaseCej.documentos => (null, 'Trayendo los archivos…', _avance()),
       FaseCej.sinBoton => (
@@ -404,6 +506,15 @@ class _Resultado extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (lista.isEmpty) const Text('No se actualizó ningún expediente.'),
+        if (a.agrega && lista.isNotEmpty) ...[
+          Text(
+            a.yaEstaba
+                ? 'Este expediente ya estaba en la aplicación: se actualizó con lo que trae el CEJ.'
+                : 'Expediente guardado.',
+            style: TextStyle(color: a.yaEstaba ? t.aviso : t.ok, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (a.sigueAbierta) ...[
           if (lista.any((c) => c.aMano))
             _Pendiente(

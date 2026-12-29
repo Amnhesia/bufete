@@ -9,10 +9,13 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 /// Versión incluida. La misma que `version` en el manifiesto.
-const versionComplemento = '1.5.0';
+const versionComplemento = '1.6.0';
 
 /// La más antigua con la que todo funciona: con una anterior se pide actualizar.
 const versionMinima = '1.5.0';
+
+/// La primera que abre el CEJ en blanco para agregar un expediente.
+const versionAgregar = '1.6.0';
 
 const carpetaComplemento = 'assets/complemento';
 const archivosComplemento = [
@@ -44,8 +47,9 @@ Future<Uint8List> armarComplemento(Uri base, Future<Uint8List> Function(String r
   return Uint8List.fromList(ZipEncoder().encode(zip));
 }
 
-/// Si a la versión [instalada] le falta algo que la aplicación necesita.
-bool complementoAnticuado(String instalada) => _anterior(instalada, versionMinima);
+/// Si a la versión [instalada] le falta algo que la aplicación necesita; o algo
+/// que hace falta para lo que se va a hacer, si trae [minima].
+bool complementoAnticuado(String instalada, [String minima = versionMinima]) => _anterior(instalada, minima);
 
 /// Si el complemento instalado puede abrir la página de extensiones.
 bool abreExtensiones(String? instalada) => instalada != null && !_anterior(instalada, '1.2.1');

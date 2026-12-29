@@ -36,6 +36,8 @@ void main() {
     expect(complementoAnticuado(versionComplemento), isFalse);
     expect(complementoAnticuado(versionMinima), isFalse);
     expect(complementoAnticuado('1.3.0'), isTrue);
+    // Con la anterior se sigue actualizando, pero no se agregan nuevos.
+    expect([for (final v in ['1.5.0', versionComplemento]) complementoAnticuado(v, versionAgregar)], [true, false]);
     expect(complementoAnticuado('0.9.9'), isTrue);
     expect(complementoAnticuado('99.0'), isFalse);
     expect([for (final v in [null, '1.2.0', versionComplemento]) abreExtensiones(v)], [false, false, true]);

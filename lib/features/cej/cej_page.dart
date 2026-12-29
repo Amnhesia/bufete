@@ -3,13 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/cej.dart';
 import '../../core/complemento.dart';
 import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
-import '../../data/puente_cej.dart';
 import '../../data/seguimiento_cej.dart';
 import '../../widgets/comunes.dart';
 import '../expedientes/cej_panel.dart';
@@ -44,11 +42,11 @@ class _CejPageState extends ConsumerState<CejPage> {
           subtitulo: 'Consulta de Expedientes Judiciales del Poder Judicial',
           acciones: [
             Tooltip(
-              message: 'Para buscar cualquier otro expediente. Los de la lista se abren con sus datos puestos.',
-              child: OutlinedButton.icon(
-                onPressed: () => abrirCejAlCostado(urlCej),
-                icon: const Icon(Icons.open_in_new, size: 18),
-                label: const Text('CEJ sin datos'),
+              message: 'Busca en el CEJ cualquier expediente que aún no tengas aquí y se guarda con todos sus datos.',
+              child: FilledButton.icon(
+                onPressed: () => agregarDesdeCej(context, ref),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Agregar desde el CEJ'),
               ),
             ),
           ],
@@ -197,7 +195,7 @@ class _ComoRevisar extends ConsumerWidget {
               Text(
                 version == null
                     ? 'Hace falta una sola vez, en la computadora donde trabajas.'
-                    : 'Tienes la versión $version. La $versionComplemento reconoce mejor «Descargar», y puedes enseñarle el botón.',
+                    : 'Tienes la versión $version. La $versionComplemento también agrega expedientes nuevos desde el CEJ.',
                 style: TextStyle(color: t.tenue, fontSize: 13),
               ),
             ],

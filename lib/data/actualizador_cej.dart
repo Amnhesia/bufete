@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../core/archivos.dart';
 import '../core/cej.dart';
 import '../core/identidad_cej.dart';
+import 'ficha_cej.dart';
 import 'lectura_archivos.dart';
 import 'modelos.dart';
 import 'novedades.dart';
@@ -44,6 +45,10 @@ enum FaseCej {
   /// El CEJ no deja entrar desde esta red (error 403).
   rechazado,
   leyendo,
+
+  /// Se leyó un expediente que no está en la aplicación: falta decir quién es el
+  /// cliente para guardarlo. El detalle dice por qué no se pudo guardar.
+  nuevo,
   guardando,
   documentos,
 
@@ -185,11 +190,15 @@ String? extensionPorContenido(Uint8List b, [String nombre = '']) {
 /// escribe el captcha y la página entrega el detalle. Aquí se registra lo
 /// nuevo, se pone en cada actuado el archivo que le falte y se pasa al
 /// siguiente.
+///
+/// Con [ActualizadorCej.agregar] no hay expediente todavía: el CEJ se abre en
+/// blanco, la persona busca el que quiera y, al abrir su detalle, se ofrece su
+/// [ficha] para guardarlo.
 class ActualizadorCej extends ChangeNotifier {
   ActualizadorCej({
     required this.canal,
     required this.repo,
-    required this.cola,
+    required List<Expediente> cola,
     required this.parteDe,
     this.autorId,
     this.identidad,
@@ -198,7 +207,25 @@ class ActualizadorCej extends ChangeNotifier {
     this.alGuardar,
     this.sinArchivos,
     this.alConfirmarSinArchivos,
-  }) : assert(cola.isNotEmpty);
+  }) : assert(cola.isNotEmpty),
+       agrega = false,
+       cola = [...cola];
+
+  ActualizadorCej.agregar({
+    required this.canal,
+    required this.repo,
+    this.autorId,
+    this.identidad,
+    this.conDocumentos = true,
+    this.alGuardar,
+    this.alConfirmarSinArchivos,
+  }) : agrega = true,
+       cola = [],
+       dejarAbierta = false,
+       sinArchivos = null,
+       parteDe = _sinParte;
+
+  static String _sinParte(Expediente e) => e.cejParte ?? '';
 
   /// Archivos que se traen como mucho de una vez: al actualizar un solo
   /// expediente y, por cada uno, al actualizar varios. Los demás siguen
@@ -210,7 +237,20 @@ class ActualizadorCej extends ChangeNotifier {
 
   final CanalCej canal;
   final Repositorio repo;
+
+  /// Se busca un expediente para agregarlo; la [cola] está vacía hasta que se
+  /// guarda.
+  final bool agrega;
   final List<Expediente> cola;
+
+  /// El que se leyó y aún no está en la aplicación.
+  FichaCej? ficha;
+
+  /// El que se iba a agregar ya estaba: se actualizó.
+  bool yaEstaba = false;
+
+  /// El detalle leído, mientras se decide si se guarda.
+  Map<Object?, Object?>? _sinGuardar;
 
   /// Con qué se rellena la casilla «Parte» del CEJ.
   final String Function(Expediente e) parteDe;
@@ -235,7 +275,7 @@ class ActualizadorCej extends ChangeNotifier {
   /// Cómo está hecha la página del expediente actual.
   String? get informe => _cambios?.informe;
 
-  int get maximo => cola.length == 1 ? maximoDocumentos : maximoEnCola;
+  int get maximo => cola.length <= 1 ? maximoDocumentos : maximoEnCola;
 
   @visibleForTesting
   String? get idConsulta => _id;
@@ -269,6 +309,7 @@ class ActualizadorCej extends ChangeNotifier {
 
   /// La persona cerró la ventana del CEJ.
   bool _cerrada = false;
+  bool get ventanaCerrada => _cerrada;
 
   /// Al terminar, la ventana del CEJ sigue ahí, en el detalle del expediente:
   /// lo que la persona baje en ella se guarda igual en su actuado.
@@ -334,7 +375,6 @@ class ActualizadorCej extends ChangeNotifier {
   }
 
   void _consultar() {
-    final n = NumeroCej.leer(actual.autos);
     _cambios = null;
     _leido = null;
     _pedidos = {};
@@ -342,15 +382,22 @@ class ActualizadorCej extends ChangeNotifier {
     documentosPedidos = 0;
     _seguidos = 0;
     _cerrada = false;
+    ficha = null;
+    _sinGuardar = null;
+    if (cola.isEmpty) {
+      _id = repo.nuevoId();
+      _pasar(FaseCej.abriendo);
+      _avisarSiTarda();
+      return canal.enviar({'tipo': 'consultar', 'id': _id, 'libre': true});
+    }
+    final n = NumeroCej.leer(actual.autos);
     if (n == null) {
       _id = null;
       return _pasar(FaseCej.detenido, 'El expediente no tiene un número del CEJ válido.');
     }
     final id = _id = repo.nuevoId();
     _pasar(FaseCej.abriendo);
-    _espera = Timer(const Duration(seconds: 15), () {
-      _pasar(FaseCej.abriendo, 'El CEJ está tardando. Si no ves su ventana, recarga esta página y prueba otra vez.');
-    });
+    _avisarSiTarda();
     canal.enviar({
       'tipo': 'consultar',
       'id': id,
@@ -364,6 +411,36 @@ class ActualizadorCej extends ChangeNotifier {
         'juzgado': n.juzgado,
       },
       'parte': parteDe(actual),
+    });
+  }
+
+  void _avisarSiTarda() => _espera = Timer(const Duration(seconds: 15), () {
+    _pasar(FaseCej.abriendo, 'El CEJ está tardando. Si no ves su ventana, recarga esta página y prueba otra vez.');
+  });
+
+  /// Guarda el expediente de la [ficha] con lo que devuelva [crear] y sigue como
+  /// con cualquier otro: movimientos, agenda y archivos.
+  void guardarNuevo(Future<Expediente> Function() crear) {
+    _trabajo = _trabajo.then((_) async {
+      final m = _sinGuardar;
+      if (_fase != FaseCej.nuevo || m == null) return;
+      final id = _id;
+      _pasar(FaseCej.guardando);
+      try {
+        final e = await crear();
+        cola.add(e);
+        alGuardar?.call(e);
+      } on ErrorDatos catch (e) {
+        return _pasar(FaseCej.nuevo, e.mensaje);
+      } catch (e) {
+        return _pasar(FaseCej.nuevo, 'No se pudo guardar: $e');
+      }
+      if (_cerrado || id != _id) return;
+      try {
+        await _registrar(m);
+      } catch (e) {
+        _pasar(FaseCej.detenido, e is ErrorDatos ? e.mensaje : 'El expediente se guardó, pero no sus movimientos: $e');
+      }
     });
   }
 
@@ -422,6 +499,9 @@ class ActualizadorCej extends ChangeNotifier {
           // Lo leído ya está guardado: solo faltaban archivos.
           if (_cambios != null) {
             _terminarActual();
+          } else if (_fase == FaseCej.nuevo) {
+            // Ya está leído: se puede guardar igual, sin los archivos.
+            notifyListeners();
           } else {
             _pasar(FaseCej.detenido, 'Se cerró la ventana del CEJ antes de terminar.');
           }
@@ -473,7 +553,6 @@ class ActualizadorCej extends ChangeNotifier {
 
   Future<void> _registrar(Map<Object?, Object?> m) async {
     final id = _id;
-    final e = actual;
     final d = leerDetalleCej(
       cabecera: m['cabecera'] as String? ?? '',
       pagina: m['pagina'] as String? ?? '',
@@ -493,6 +572,25 @@ class ActualizadorCej extends ChangeNotifier {
         'No se reconoció el detalle del CEJ. Prueba otra vez; si se repite, usa «Pegar movimientos».',
       );
     }
+    if (cola.isEmpty) {
+      final numero = '$leido';
+      final suyo = (await repo.expedientes()).where((x) => '${NumeroCej.leer(x.autos)}' == numero).firstOrNull;
+      if (_cerrado || id != _id) return;
+      if (suyo == null) {
+        final parte = (m['parte'] as String?)?.trim() ?? '';
+        _sinGuardar = m;
+        ficha = FichaCej(
+          leido,
+          d,
+          partes: leerPartesCej(m['partes'] as String? ?? ''),
+          buscado: parte.isEmpty ? null : parte,
+        );
+        return _pasar(FaseCej.nuevo);
+      }
+      cola.add(suyo);
+      yaEstaba = true;
+    }
+    final e = actual;
     if ('$leido' != '${NumeroCej.leer(e.autos)}') {
       return _pasar(FaseCej.elegir, 'Se abrió el $leido, que es otro expediente. No se guardó nada.');
     }
@@ -536,7 +634,7 @@ class ActualizadorCej extends ChangeNotifier {
     if (dudoso) {
       alGuardar?.call(e);
       // Al actualizar varios no se detiene la cola por esto.
-      if (!conDocumentos || cola.length > 1) return _terminarActual();
+      if (!conDocumentos || cola.length > 1 || _cerrada) return _terminarActual();
       _pasar(FaseCej.sinBoton);
       return canal.enviar({'tipo': 'preguntar_boton', 'id': id});
     }
@@ -575,10 +673,10 @@ class ActualizadorCej extends ChangeNotifier {
     final pedidos = {for (final f in faltan) d.documentoDe(f.$2)!: f};
     _faltan = {...pedidos};
     alGuardar?.call(e);
-    if (!conDocumentos || faltan.isEmpty) {
+    if (!conDocumentos || faltan.isEmpty || _cerrada) {
       cambios
         ..porTraer.addAll([for (final (_, m) in faltan) m])
-        ..sinPedir = faltan.isNotEmpty;
+        ..sinPedir = faltan.isNotEmpty && !_cerrada;
       return _terminarActual();
     }
     // El botón que pulsó la persona va primero: si ese funciona, los demás también.

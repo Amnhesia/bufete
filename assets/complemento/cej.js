@@ -1,6 +1,7 @@
 // Se ejecuta en las páginas del CEJ, pero solo actúa en la ventana que abrió
 // Bufete. Pone el número del expediente, espera a que la persona escriba el
-// captcha y pida la consulta, y lee el detalle que devuelve la página.
+// captcha y pida la consulta, y lee el detalle que devuelve la página. Para
+// agregar un expediente nuevo, el número y los filtros los pone la persona.
 //
 // No resuelve ni envía a ningún sitio el captcha ni otra verificación del CEJ:
 // eso lo hace la persona aquí. Si guardó en Bufete sus datos de identidad, se
@@ -13,7 +14,11 @@
   if (!consulta?.id) return;
 
   const { id, numero } = consulta;
-  const CODIGO = [numero.expediente, numero.anio, numero.incidente, numero.distrito, numero.organo, numero.especialidad, numero.juzgado].join('-');
+  /// Sin número: la persona busca un expediente que todavía no está en Bufete.
+  const libre = !numero;
+  let codigo = libre
+    ? ''
+    : [numero.expediente, numero.anio, numero.incidente, numero.distrito, numero.organo, numero.especialidad, numero.juzgado].join('-');
   const avisar = (tipo, datos = {}) => pedir({ tipo, id, ...datos });
   // Con la ventana tapada por otra, el navegador frena los relojes de la página
   // (llega a dejarlos en uno por minuto). Los del complemento siguen a su ritmo.
@@ -49,13 +54,19 @@
         .b { display: flex; flex-wrap: wrap; gap: 8px; }
         .b:empty { display: none; }
       </style><div><p><span role="status"><b></b><span></span></span><i aria-hidden="true"></i></p><span class="b"></span></div>`;
-      sombra.querySelector('b').textContent = `Bufete · ${CODIGO}`;
-      pie = { caja, botones: sombra.querySelector('.b'), texto: sombra.querySelector('span span'), reloj: sombra.querySelector('i') };
+      pie = {
+        caja,
+        titulo: sombra.querySelector('b'),
+        botones: sombra.querySelector('.b'),
+        texto: sombra.querySelector('span span'),
+        reloj: sombra.querySelector('i'),
+      };
       document.documentElement.append(caja);
       // Para que lo último de la página no quede tapado al llegar abajo.
       if (document.body) document.body.style.paddingBottom = '130px';
     }
     const cambiar = (el, t) => el.textContent !== t && (el.textContent = t);
+    cambiar(pie.titulo, `Bufete · ${codigo || 'Expediente nuevo'}`);
     cambiar(pie.texto, texto);
     cambiar(pie.reloj, reloj);
     pie.acciones = acciones;
@@ -83,7 +94,7 @@
 
   // ---- Formulario ------------------------------------------------------------
 
-  const CASILLAS = [
+  const CASILLAS = libre ? [] : [
     ['#cod_expediente', numero.expediente, 'N° de expediente'],
     ['#cod_anio', numero.anio, 'Año'],
     ['#cod_incidente', numero.incidente, 'Incidente'],
@@ -135,6 +146,56 @@
     const el = $(selector);
     return el && el !== document.activeElement && !limpio(el.value);
   });
+
+  // ---- Lo que escribe la persona al buscar un expediente nuevo ------------------
+
+  // Con un código equivocado la página vuelve vacía, y habría que llenarla otra
+  // vez. Se recuerda solo lo del buscador, y solo mientras dura la consulta: ni
+  // el código de la imagen ni los datos de identidad.
+  let escrito = consulta.escrito ?? [];
+  let repuestos = 0;
+  const casillaDe = (nombre) => document.getElementById(nombre);
+
+  const delBuscador = (el) =>
+    el?.id && el.matches?.('input, select') && !/captcha|documento|verificacion|emision|nacimiento/i.test(el.id) &&
+    !el.matches('[type=hidden], [type=button], [type=submit], [type=password], [type=date], [type=checkbox], [type=radio]') &&
+    !cajaIdentidad()?.contains(el);
+
+  if (libre) {
+    document.addEventListener(
+      'change',
+      (e) => {
+        if (!e.isTrusted || !delBuscador(e.target)) return;
+        const { id: casilla, value } = e.target;
+        // El último que se tocó va al final: unas listas dependen de otras.
+        escrito = [...escrito.filter(([c]) => c !== casilla), ...(limpio(value) ? [[casilla, value.slice(0, 120)]] : [])].slice(-20);
+        avisar('escrito', { escrito });
+      },
+      true,
+    );
+  }
+
+  /// La página borró todo lo que la persona había escrito. Si fue ella quien
+  /// vació una casilla, ya no está en la lista.
+  const loBorro = () =>
+    escrito.some(([c]) => casillaDe(c)) &&
+    escrito.every(([c]) => !casillaDe(c) || (casillaDe(c) !== document.activeElement && !limpio(casillaDe(c).value)));
+
+  async function reponer() {
+    if (!escrito.some(([c]) => seVe(casillaDe(c)))) {
+      const donde = escrito.some(([nombre]) => /^cod_/.test(nombre)) ? /por c[oó]digo de expediente/i : /por filtros/i;
+      $$('a, button, [role=tab]').find((a) => donde.test(`${a.title} ${a.textContent}`))?.click();
+      await dormir(400);
+    }
+    for (const [nombre, valor] of escrito) {
+      for (let i = 0, puesto = false; i < 8 && !puesto; i++) {
+        if (i) await dormir(350);
+        // Algunas listas se cargan después de elegir la anterior.
+        puesto = Boolean(limpio(casillaDe(nombre)?.value)) || poner(casillaDe(nombre), valor);
+      }
+    }
+    $('#codigoCaptcha')?.focus();
+  }
 
   // ---- Pausa entre consultas -------------------------------------------------
 
@@ -371,6 +432,27 @@
     return lineas.join('\n');
   }
 
+  /// La tabla de las partes, una casilla por línea: lo que va desde su título
+  /// hasta el apartado siguiente, esté hecha como esté hecha.
+  function textoPartes() {
+    const titulo = $$('h1, h2, h3, h4, h5, h6, legend, a, button, b, strong, span, p, div, td, th')
+      .filter((el) => !el.closest(VENTANAS) && /^partes( procesales| del proceso)?\s*:?$/i.test(limpio(el.textContent)))
+      .at(-1);
+    if (!titulo) return '';
+    const lineas = [];
+    const paseo = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    paseo.currentNode = titulo;
+    while (paseo.nextNode() && lineas.length < 400) {
+      const n = paseo.currentNode;
+      if (titulo.contains(n) || n.parentElement.closest(VENTANAS)) continue;
+      if (n.parentElement.closest(esPanel)) break;
+      const t = limpio(n.data);
+      if (/^(seguimiento|notificaciones|resoluciones|escritos)\b/i.test(t)) break;
+      if (t) lineas.push(t);
+    }
+    return lineas.join('\n').slice(0, 20000);
+  }
+
   // ---- El botón «Descargar» de cada movimiento --------------------------------
 
   const BAJAR = /descarg|documentod|download/i;
@@ -523,11 +605,14 @@
     const pagina = document.body.innerText;
     const general = pares(document, esPanel);
     const cabecera = /^expediente/im.test(general) ? general : pagina;
+    const suyo = codigosEn(cabecera)[0] ?? codigosEn(pagina)[0] ?? null;
+    if (libre) codigo = suyo ?? '';
     await avisar('detalle', {
       cabecera,
       movimientos,
+      partes: textoPartes(),
       informe: informe(),
-      codigo: codigosEn(cabecera)[0] ?? codigosEn(pagina)[0] ?? null,
+      codigo: suyo,
       // Solo si no se reconocen los recuadros: se lee como texto pegado.
       pagina: movimientos.length ? '' : pagina,
     });
@@ -718,7 +803,7 @@
     const fecha = /(\d{2})\/(\d{2})\/(\d{4})/.exec(dato('fecha de'));
     const nombre = [String(indice + 1).padStart(2, '0'), fecha && `${fecha[3]}-${fecha[2]}-${fecha[1]}`, dato('acto')].filter(Boolean).join(' ');
     const simple = nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w -]+/g, ' ');
-    return `Bufete CEJ/${CODIGO}/${limpio(simple).slice(0, 80).trim()}`;
+    return `Bufete CEJ/${codigo || 'Expediente'}/${limpio(simple).slice(0, 80).trim()}`;
   }
 
   /// Pulsa un botón de la página. Si el CEJ contesta con otra página, va a un
@@ -1050,7 +1135,11 @@
       botones = busqueda.lista;
       await enviarDetalle();
       if (ensanchar && hay()) await pedir({ tipo: 'ancho', id, volver: true });
-      decir('Expediente leído. Pasando los movimientos a Bufete…');
+      decir(
+        libre
+          ? 'Expediente leído. En Bufete, elige quién es tu cliente y pulsa «Guardar expediente». No cierres esta ventana si quieres sus archivos.'
+          : 'Expediente leído. Pasando los movimientos a Bufete…',
+      );
       return false;
     }
 
@@ -1070,8 +1159,10 @@
 
     const lista = resultados();
     if (lista.length) {
-      const mio = lista.find((r) => r.codigo === CODIGO) ?? (lista.length === 1 && !lista[0].codigo ? lista[0] : null);
-      if (!mio) {
+      const mio = lista.find((r) => codigo && r.codigo === codigo) ?? (lista.length === 1 && (libre || !lista[0].codigo) ? lista[0] : null);
+      if (!mio && libre) {
+        fase('elegir', 'Abre en la lista el expediente que quieres agregar a Bufete.');
+      } else if (!mio) {
         fase('elegir', 'El número exacto no está en la lista. Abre tú el que corresponda.');
       } else if (Date.now() - abierto > 20000) {
         abierto = Date.now();
@@ -1087,12 +1178,17 @@
     const casilla = $('#cod_expediente');
     if (casilla) {
       // Tras un captcha equivocado la página puede volver con todo escrito, o vacía.
-      if (rellenos < 6 && ((!rellenos && casilla.value !== numero.expediente) || seVacio())) {
+      if (libre) {
+        if (repuestos < 6 && loBorro()) {
+          repuestos++;
+          await reponer();
+        }
+      } else if (rellenos < 6 && ((!rellenos && casilla.value !== numero.expediente) || seVacio())) {
         rellenos++;
         faltan = await rellenar();
       }
       const casillaParte = $('#parte');
-      if (parte && casillaParte !== document.activeElement && !limpio(casillaParte?.value)) poner(casillaParte, parte);
+      if (parte && !libre && casillaParte !== document.activeElement && !limpio(casillaParte?.value)) poner(casillaParte, parte);
       const actual = limpio(casillaParte?.value);
       if (actual && actual !== parte) {
         parte = actual;
@@ -1111,7 +1207,9 @@
         avisarPausa(espera);
       } else if (sinResultados) {
         const luego = espera ? 'y vuelve a consultar en un momento, cuando el CEJ encienda «Consultar».' : 'y vuelve a consultar.';
-        fase('sin_resultados', `Sin resultados. Revisa la casilla «Parte» (los dos apellidos o la razón social) ${luego}`);
+        fase('sin_resultados', `Sin resultados. Revisa ${libre ? 'el número y ' : ''}la casilla «Parte» (los dos apellidos o la razón social) ${luego}`);
+      } else if (libre) {
+        fase('captcha', 'Busca el expediente: pon su número o los filtros, la parte y el código de la imagen, y pulsa «Consultar». Bufete lo guardará con todo.');
       } else if (faltan.length) {
         fase('captcha', `Completa ${faltan.join(', ')}, escribe el código de la imagen y pulsa «Consultar».`, faltan.join(', '));
       } else {

@@ -59,8 +59,9 @@ async function sitio(ventanaApp) {
 }
 
 async function consultar(m, remitente) {
-  const numero = {};
-  for (const [campo, formato] of Object.entries(FORMATO)) {
+  // Libre: la persona busca el expediente que quiere agregar y llena todo ella.
+  const numero = m.libre === true ? null : {};
+  for (const [campo, formato] of numero ? Object.entries(FORMATO) : []) {
     const v = String(m.numero?.[campo] ?? '');
     if (!formato.test(v)) return { error: `El número de expediente no es válido (${campo}).` };
     numero[campo] = v;
@@ -310,9 +311,14 @@ async function delCej(m, remitente) {
   const c = await leer();
   // Una pestaña del CEJ que la persona abrió por su cuenta no se toca.
   if (!c || !c.pestanas.includes(remitente.tab.id)) return null;
-  if (m.tipo === 'inicio') return { id: c.id, numero: c.numero, parte: c.parte };
+  if (m.tipo === 'inicio') return { id: c.id, numero: c.numero, parte: c.parte, escrito: c.escrito };
   if (m.id !== c.id) return null;
   if (m.tipo === 'ancho') return ensanchar(c, remitente.tab.windowId, m.volver);
+  if (m.tipo === 'escrito') {
+    // Lo que la persona puso en el buscador, por si la página vuelve vacía.
+    await guardar({ ...c, escrito: m.escrito });
+    return { ok: true };
+  }
   if (m.tipo === 'parte') {
     await guardar({ ...c, parte: m.parte });
     return { ok: true };

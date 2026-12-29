@@ -7,6 +7,7 @@ import '../../core/tema.dart';
 import '../../data/modelos.dart';
 import '../../data/providers.dart';
 import '../../widgets/comunes.dart';
+import '../cej/actualizar_cej.dart';
 import '../shell/buscador.dart';
 import 'estado.dart';
 import 'expediente_form.dart';
@@ -41,6 +42,11 @@ class _ExpedientesPageState extends ConsumerState<ExpedientesPage> {
 
     return Pagina(children: [
       Cabecera('Expedientes', acciones: [
+        OutlinedButton.icon(
+          onPressed: () => agregarDesdeCej(context, ref),
+          icon: const Icon(Icons.gavel_outlined, size: 18),
+          label: const Text('Agregar desde el CEJ'),
+        ),
         FilledButton.icon(
           onPressed: () => editarExpediente(context, ref),
           icon: const Icon(Icons.add, size: 18),

@@ -5,6 +5,7 @@ import 'package:bufete/core/cej.dart';
 import 'package:bufete/core/identidad_cej.dart';
 import 'package:bufete/data/actualizador_cej.dart';
 import 'package:bufete/data/modelos.dart';
+import 'package:bufete/data/repositorio.dart';
 import 'package:bufete/data/repositorio_demo.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -812,5 +813,126 @@ void main() {
       nombreDocumentoCej(MovimientoCej(fecha: DateTime(2026, 1, 9), resolucion: 'Resolución 5'), 'pdf'),
       '2026-01-09 Resolución 5 Documento.pdf',
     );
+  });
+
+  group('agregar un expediente que no está', () {
+    const nuevo = '00077-2026-0-1801-JR-CI-09';
+    Map<String, Object?> detalle([String autos = nuevo]) => {
+      ..._detalle(autos),
+      'partes': 'Parte\nTipo de Persona\nNombres\nDEMANDANTE\nJURIDICA\nEMPRESA NUEVA S.A.C.\nDEMANDADO\nNATURAL\nSOTO\nPAZ\nLUIS',
+      'parte': 'SOTO PAZ',
+    };
+
+    ActualizadorCej agregar() {
+      final a = ActualizadorCej.agregar(canal: canal, repo: repo, autorId: 'rosa', identidad: () => null)..iniciar();
+      addTearDown(a.dispose);
+      return a;
+    }
+
+    Future<Expediente> crear(ActualizadorCej a) async => repo.guardarExpediente(
+      a.ficha!.expediente(
+        id: repo.nuevoId(),
+        referencia: 'N-1',
+        clienteId: todos.first.clienteId,
+        hoy: DateTime(2026, 12, 29),
+        posicion: Posicion.demandada,
+      ),
+    );
+
+    test('el CEJ se abre en blanco y nada se guarda hasta que se dice quién es el cliente', () async {
+      final a = agregar();
+      expect(canal.enviados.last, {'tipo': 'consultar', 'id': a.idConsulta, 'libre': true});
+      canal.responder({'tipo': 'fase', 'fase': 'captcha'});
+      await reposo();
+      expect(a.fase, FaseCej.captcha);
+      canal.responder(detalle());
+      await reposo();
+      expect((a.fase, a.cola.length, a.yaEstaba), (FaseCej.nuevo, 0, false));
+      expect((await repo.expedientes()).length, todos.length);
+      final f = a.ficha!;
+      expect(
+        ('${f.numero}', f.movimientos, f.partes.length, f.sugerida(const [])?.nombre),
+        (nuevo, 3, 2, 'Luis Soto Paz'),
+      );
+
+      a.guardarNuevo(() => crear(a));
+      await reposo();
+      expect(a.fase, FaseCej.documentos);
+      final e = (await repo.expedientes()).singleWhere((x) => x.autos == nuevo);
+      expect(
+        (e.contraparte, e.cejEstado, e.cejParte, e.posicion),
+        ('EMPRESA NUEVA S.A.C.', 'EN TRÁMITE · POSTULATORIA', 'SOTO PAZ', Posicion.demandada),
+      );
+      expect(e.estado, EstadoExpediente.tramite);
+      expect(e.cejRevisado, isNotNull);
+      expect(await repo.actuaciones(e.id), hasLength(3));
+
+      canal
+        ..responder({'tipo': 'documento', 'indice': 0, 'datos': _pdf})
+        ..responder({'tipo': 'documentos_fin'});
+      await reposo();
+      expect((a.fase, a.resultados.single.documentos), (FaseCej.terminado, 1));
+      expect((await repo.archivos(expedienteId: e.id)).single.actuacionId, isNotNull);
+    });
+
+    test('si ya estaba, se actualiza y no se duplica', () async {
+      final a = agregar();
+      canal.responder(detalle(_e1));
+      await reposo();
+      expect((a.yaEstaba, a.actual.id, a.ficha), (true, 'e1', null));
+      expect((await repo.expedientes()).length, todos.length);
+      expect(await acto('TRES'), isNotNull);
+    });
+
+    test('la persona vuelve atrás y abre otro: vale el último', () async {
+      final a = agregar();
+      canal.responder(detalle());
+      await reposo();
+      canal.responder({'tipo': 'fase', 'fase': 'captcha'});
+      await reposo();
+      expect(a.fase, FaseCej.captcha);
+      canal.responder(detalle('00088-2026-0-1801-JR-LA-02'));
+      await reposo();
+      expect(
+        (a.fase, '${a.ficha!.numero}', a.ficha!.materia),
+        (FaseCej.nuevo, '00088-2026-0-1801-JR-LA-02', 'Laboral'),
+      );
+    });
+
+    test('con la ventana ya cerrada se guarda todo menos los archivos', () async {
+      final a = agregar();
+      canal.responder(detalle());
+      await reposo();
+      canal.responder({'tipo': 'cerrada'});
+      await reposo();
+      expect((a.fase, a.ventanaCerrada), (FaseCej.nuevo, true));
+      a.guardarNuevo(() => crear(a));
+      await reposo();
+      final c = a.resultados.single;
+      expect((a.fase, c.nuevos.length, c.sinTraer, c.sinPedir), (FaseCej.terminado, 3, 2, false));
+    });
+
+    test('si no se puede guardar, se dice y se puede reintentar', () async {
+      final a = agregar();
+      canal.responder(detalle());
+      await reposo();
+      a.guardarNuevo(() async => throw const ErrorDatos('Sin conexión.'));
+      await reposo();
+      expect((a.fase, a.detalle, a.cola.length), (FaseCej.nuevo, 'Sin conexión.', 0));
+      a.guardarNuevo(() => crear(a));
+      await reposo();
+      expect((a.fase, a.cola.single.autos), (FaseCej.documentos, nuevo));
+    });
+
+    test('dos pulsaciones no lo guardan dos veces', () async {
+      final a = agregar();
+      canal.responder(detalle());
+      await reposo();
+      a
+        ..guardarNuevo(() => crear(a))
+        ..guardarNuevo(() => crear(a));
+      await reposo();
+      expect((await repo.expedientes()).where((x) => x.autos == nuevo), hasLength(1));
+    });
   });
 }
